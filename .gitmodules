@@ -1,0 +1,3 @@
+[submodule "external/ardufleet"]
+	path = external/ardufleet
+	url = https://github.com/aerospace-systems-lab/ardufleet.git

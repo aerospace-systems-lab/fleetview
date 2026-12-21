@@ -1,0 +1,57 @@
+/* FleetView
+   Copyright (c) 2025-2026 Kieran Wood and The University of Manchester (Aerospace Systems Lab)
+   Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE. */
+#agents-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    background: #f9f9f9;
+    border-right: 1px solid #ccc;
+    box-shadow: 2px 0 10px rgba(0,0,0,0.15);
+    overflow: hidden;
+    transition: width 0.3s ease;
+    display: flex;
+    flex-direction: column;
+    z-index: 1000;
+}
+
+/* Collapsed mini bar */
+#agents-bar.collapsed {
+    width: 300px;
+}
+#agents-bar.collapsed .agent-bar-full {
+    display: none;
+}
+#agents-bar.collapsed .agent-bar-mini {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+/* Expanded full bar */
+#agents-bar.expanded {
+    width: 1070px; /* much wider */
+}
+#agents-bar.expanded .agent-bar-full {
+    display: flex;
+}
+#agents-bar.expanded .agent-bar-mini {
+    display: none;
+}
+
+/* Toggle button */
+.toggle-btn {
+    height: 60px;
+    border: none;
+    cursor: pointer;
+    background: #ddd;
+    width: 100%;
+}
+
+/* Scrollable agent container */
+#agent-container {
+    flex-grow: 1;
+    overflow-y: auto;
+    padding: 4px;
+}

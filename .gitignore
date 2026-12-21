@@ -1,0 +1,13 @@
+__pycache__/
+.venv/
+logs/
+# Offline map tiles: big, and kept outside the repo (set FLEETVIEW_TILES)
+tiles/
+assets/tiles/
+.vscode/
+# Map icons drawn by markers.py on first run
+assets/*NumberMarkers/
+assets/*arrow_rotated/
+assets/*arrow.png
+assets/cross.png
+assets/favicon.ico

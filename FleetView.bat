@@ -1,0 +1,30 @@
+@echo off
+rem Copyright (c) 2025-2026 Kieran Wood and The University of Manchester (Aerospace Systems Lab)
+rem Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE.
+rem FleetView: double-click to open the live map.
+rem Where the MAVLink stream is. In the ardupilot-multi-sim simulator FleetView uses 14553
+rem (14554 is Mission Planner's, 14555 ArduFleet's).
+set CONN=tcp:127.0.0.1:14553
+rem Offline map tiles: a folder of {z}/{x}/{y}.jpg tiles. Leave empty for online maps.
+set TILES=
+
+cd /d "%~dp0"
+title FleetView
+if not exist "external\ardufleet\ardufleet" git submodule update --init
+".venv\Scripts\python.exe" -c "import dash_leaflet, pymavlink" 2>nul
+if errorlevel 1 (
+  echo First run: making a Python environment in .venv and installing the requirements. This needs the internet.
+  py -3 -m venv .venv 2>nul || python -m venv .venv
+  ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
+  if errorlevel 1 (
+    echo.
+    echo Could not install the requirements. Check the internet connection, then try again.
+    pause
+    exit /b 1
+  )
+)
+set FLEETVIEW_CONN=%CONN%
+set FLEETVIEW_TILES=%TILES%
+start "" http://127.0.0.1:8050
+".venv\Scripts\python.exe" fleetview.py
+pause
