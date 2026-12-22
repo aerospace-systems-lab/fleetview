@@ -1,10 +1,7 @@
 {
     "lat": 53.436225,
     "lon": -2.25017,
-    "alt": 50,
-    "radius": 100,
-    "offset": 20,
-    "tgtalt": 20,
-    "rtlalt": 20,
-    "rspeed": 20
+    "zoom": 16,
+    "takeoffalt": 10,
+    "gotoalt": 20
 }

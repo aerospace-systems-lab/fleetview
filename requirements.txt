@@ -1,7 +1,4 @@
 pymavlink==2.4.50
 dash==4.5.1
 dash-leaflet==1.1.3
-numpy==2.4.3
 pillow==12.1.1
-requests==2.33.1
-opencv-python==4.13.0.92
