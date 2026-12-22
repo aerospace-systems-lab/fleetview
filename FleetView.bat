@@ -5,7 +5,8 @@ rem FleetView: double-click to open the live map.
 rem Where the MAVLink stream is. In the ardupilot-multi-sim simulator FleetView uses 14553
 rem (14554 is Mission Planner's, 14555 ArduFleet's).
 set CONN=tcp:127.0.0.1:14553
-rem Offline map tiles: a folder of {z}/{x}/{y}.jpg tiles. Leave empty for online maps.
+rem Offline map tiles, laid over the online map: one {z}/{x}/{y}.jpg set, or a folder of such sets
+rem (the Map button on the page picks one). Empty: the tiles folder next to FleetView.bat.
 set TILES=
 rem Seconds of silence before a vehicle is dropped from the board. Empty: keep it, tagged dormant.
 set FORGET=

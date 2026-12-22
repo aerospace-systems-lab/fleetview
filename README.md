@@ -47,7 +47,7 @@ The [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-mul
 | Environment variable | Default | What it does |
 |---|---|---|
 | `FLEETVIEW_CONN` | `tcp:127.0.0.1:16000` | Where the MAVLink stream is: the router, like ArduFleet. For the [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-multi-sim) simulator use `tcp:127.0.0.1:14553` (14554 is for Mission Planner, 14555 for ArduFleet). |
-| `FLEETVIEW_TILES` | empty (online maps) | A folder of offline map tiles laid out as `{z}/{x}/{y}.jpg`. Tiles never go in the repo. |
+| `FLEETVIEW_TILES` | `tiles` (next to fleetview.py) | A folder of offline tile sets to lay over the online map, one per subfolder, each laid out as `{z}/{x}/{y}.jpg` (or `.png`); or a single set. The **Map** button picks between them. The `tiles` folder is git-ignored: tiles never go in the repo. |
 | `FLEETVIEW_HOST` | `127.0.0.1` | Who can open the map. `0.0.0.0` lets other computers on the network see it. There's no password. |
 | `FLEETVIEW_FORGET` | empty (keep) | Seconds of silence before a vehicle is dropped from the board. Empty keeps it, tagged dormant. A vehicle that was armed when last heard is never dropped. |
 | `FLEETVIEW_STATUS` | `10` | Seconds between status tables in the console window. `0` turns them off. |
@@ -61,11 +61,39 @@ FleetView keeps its own copy of [ArduFleet's roster](https://github.com/aerospac
 
 Each run also leaves a small text file in `logs/`, `<date>_<time>_roster_events.txt`: one line for each vehicle joining, being identified, going dormant, waking or being forgotten, and for the connection going up or down. It's usually a few hundred bytes to a few KB, isn't a telemetry log, and can be ignored or deleted; it's there in case something odd needs explaining. ArduFleet writes the same file, in the same format, in its own log folder, so the two views can be compared line by line.
 
+## The map
+The map opens where `assets/defaults.json` says (`lat`, `lon`, `zoom`), and moves once to the first vehicles heard. Untick **Centre on first vehicle**, at the bottom right of the map, to stop that. **Centre view** brings every vehicle back into view at any time.
+
+The map is drawn in layers. At the bottom is the online map from OpenStreetMap; with no internet, only the tiles your browser has already cached show, and the rest is blank. On top goes the offline tile set picked with the **Map** button, at the bottom right. The sets are the subfolders of `tiles/` next to fleetview.py (make it; for example `tiles/Manchester/16/32350/21140.jpg`), or of the folder `FLEETVIEW_TILES` names, and the console lists the ones it found when FleetView starts. Restart FleetView after adding a set. Each press moves to the next set, and then to `online only`. Where the set has no tile, for instance past its edge or beyond its deepest zoom, the online map shows through. The set's tiles are stretched past its deepest zoom, so zooming in further still shows it, only blurred.
+
 Online maps come from OpenStreetMap. Keep the page open only while you need it, and follow their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+## The side bar
+The side bar on the left lists every vehicle. Press the arrow at its top to expand it with every column, including the command buttons, at the width they need. Collapsed, it shows what fits the screen: on anything 10 % or more wider than HD (2112 px, so QHD and 4K screens), everything but the commands; on an HD screen held landscape, the name and the Armed, Airborne and RTL lights; held portrait, or on a phone or tablet held upright, just the name and mode. On a phone, the expanded rows wrap onto two lines.
+
+## Commands
+Each vehicle's row has **Arm**, **Takeoff**, **Goto**, **Hold**, **Land** and **RTL**. The buttons along the top send arm, takeoff, hold, land or RTL to every vehicle heard in the last 10 s, and all but HOLD ALL ask first. Goto is one vehicle at a time. Double-click the map to pick the point, or type it into **GOTO lat** and **GOTO lon** in the panel at the top right (the cross moves when you press Enter or click away). Set **GOTO alt** (metres above home), then press that vehicle's Goto. Its target shows on the map while it's in GUIDED.
+
+Below the status lights, a small dark console line shows the last command's result in a few words, such as `> TKOFF 10m`, `> HOLD GUIDED` or, in red, `> NOT ARMED`. Hover over it for the full text, which the console also prints. A quadplane is shown as `vtol,Q` while hovering and `vtol,P` while flying as a plane.
+
+Each command does what [ArduFleet](https://github.com/aerospace-systems-lab/ardufleet) does for that type of vehicle, with as little as possible between the button and the vehicle's own ArduPilot behaviour, but it's sent once, with no retries. The result shows in the row's status column for 15 s, and in the console.
+
+| | Copter | Quadplane | Plane | Rover, boat | Sub |
+|---|---|---|---|---|---|
+| Takeoff | GUIDED, then up to the takeoff height (at least 10 m) | as a copter | TAKEOFF mode: climbs out to its own `TKOFF_ALT` and circles | - | - |
+| Goto | GUIDED and a position target | GUIDED and DO_REPOSITION | as a quadplane | GUIDED and a position target | - |
+| Hold | GUIDED at its current position (LAND if it has no position) | hovering: GUIDED here if `Q_GUIDED_MODE` is 1, else QLAND. Flying as a plane: LOITER | LOITER | rover HOLD, boat LOITER | ALT_HOLD |
+| Land | LAND | QLAND | its landing plan, else AUTOLAND | - | SURFACE (the button says Surface) |
+| RTL | RTL | RTL (it may switch itself to QRTL) | RTL | RTL | SURFACE |
+
+Arm is a plain arm, in whatever mode the vehicle is in (GUIDED if it refuses because it's still in the mode it landed in). Takeoff needs the vehicle armed, and Goto needs it flying (or, for a rover or boat, armed). Hold does nothing to a vehicle that isn't armed, and on the ground it disarms; if that's refused, it changes nothing.
+
+ArduFleet treats a mode change it didn't make as a pilot taking over. So pressing these while ArduFleet is flying a mission makes it hold every vehicle and stop the mission. That's meant: FleetView's buttons are a way to step in.
+
+FleetView has no camera or gimbal controls. The old FlightBoard ones are in this repository's history, up to commit `cd5db92`.
 
 ## Planned
 * A settings file, including connection strings for streams that aren't combined by a router.
-* Sending commands from the map. To do: today some old FlightBoard buttons still send commands as ID 253. ArduFleet treats a mode change it didn't make as a pilot taking over, and holds every vehicle.
 
 ## Citing
 If you use FleetView in research, please cite it: see [CITATION.cff](CITATION.cff), or the "Cite this repository" button on GitHub.
