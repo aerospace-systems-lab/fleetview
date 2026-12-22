@@ -593,7 +593,9 @@ def offline_layer(name):
     if name not in TILE_SETS:
         return []
     t = TILE_SETS[name]
-    return [dl.TileLayer(url=f"/tiles/{name}/{{z}}/{{x}}/{{y}}.{t['ext']}", attribution=f'Offline map: {name}',
+    # Its own id per set, so switching sets makes a new layer: an existing one keeps its first maxNativeZoom
+    return [dl.TileLayer(id=f'offline-tiles-{list(TILE_SETS).index(name)}',
+                         url=f"/tiles/{name}/{{z}}/{{x}}/{{y}}.{t['ext']}", attribution=f'Offline map: {name}',
                          noWrap=True, minZoom=1, maxZoom=22, maxNativeZoom=t['max_z'], zIndex=2)]
 
 
