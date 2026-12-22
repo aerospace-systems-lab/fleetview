@@ -7,6 +7,12 @@ rem (14554 is Mission Planner's, 14555 ArduFleet's).
 set CONN=tcp:127.0.0.1:14553
 rem Offline map tiles: a folder of {z}/{x}/{y}.jpg tiles. Leave empty for online maps.
 set TILES=
+rem Seconds of silence before a vehicle is dropped from the board. Empty: keep it, tagged dormant.
+set FORGET=
+rem Seconds between status tables in this window. 0: none.
+set STATUS=10
+rem The roster's small events file (joined, dormant, forgotten...). Empty: a new one in logs\ each run. off: none.
+set EVENTS=
 
 cd /d "%~dp0"
 title FleetView
@@ -25,6 +31,9 @@ if errorlevel 1 (
 )
 set FLEETVIEW_CONN=%CONN%
 set FLEETVIEW_TILES=%TILES%
+set FLEETVIEW_FORGET=%FORGET%
+set FLEETVIEW_STATUS=%STATUS%
+set FLEETVIEW_EVENTS=%EVENTS%
 start "" http://127.0.0.1:8050
 ".venv\Scripts\python.exe" fleetview.py
 pause

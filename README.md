@@ -6,7 +6,7 @@ A live map of every ArduPilot vehicle on a MAVLink stream, in your web browser. 
 > **Early version.** This is the old FlightBoard, moved here and being reworked. It has only been tested in simulation.
 
 ## Running it
-**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050. The first start also takes about 10 s to draw the map icons. Edit the `CONN` and `TILES` lines at the top of the bat to change where the stream comes from and which maps to use.
+**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050. The first start also takes about 10 s to draw the map icons. Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
 
 **From any terminal**, with Python 3.10 or newer (tested on 3.14):
 
@@ -49,13 +49,21 @@ The [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-mul
 | `FLEETVIEW_CONN` | `tcp:127.0.0.1:16000` | Where the MAVLink stream is: the router, like ArduFleet. For the [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-multi-sim) simulator use `tcp:127.0.0.1:14553` (14554 is for Mission Planner, 14555 for ArduFleet). |
 | `FLEETVIEW_TILES` | empty (online maps) | A folder of offline map tiles laid out as `{z}/{x}/{y}.jpg`. Tiles never go in the repo. |
 | `FLEETVIEW_HOST` | `127.0.0.1` | Who can open the map. `0.0.0.0` lets other computers on the network see it. There's no password. |
+| `FLEETVIEW_FORGET` | empty (keep) | Seconds of silence before a vehicle is dropped from the board. Empty keeps it, tagged dormant. A vehicle that was armed when last heard is never dropped. |
+| `FLEETVIEW_STATUS` | `10` | Seconds between status tables in the console window. `0` turns them off. |
+| `FLEETVIEW_EVENTS` | empty (new file) | The roster's events file. Empty writes a new `logs/<date>_<time>_roster_events.txt` each run, `off` writes none, and anything else is the file to add to. |
+| `FLEETVIEW_ARDUFLEET` | `external/ardufleet` | The ArduFleet folder to take the roster from, for trying a newer ArduFleet. |
 
 FleetView uses MAVLink system ID 253. ArduFleet uses 254, so both can share one router.
+
+## Who's on the board
+FleetView keeps its own copy of [ArduFleet's roster](https://github.com/aerospace-systems-lab/ardufleet#using-the-roster-in-your-own-program), on its own connection, so with both running you have two independent views of the fleet. A vehicle appears on the board with its first message of any kind, marked `?` until its heartbeat says what it is; its position, battery and mode fill in as they arrive (shown as `-` until then). After 10 s of silence it's marked dormant and its row turns red, and it stays at its last position on the map unless `FLEETVIEW_FORGET` is set. Ground stations and routers aren't shown on the board, but they're listed in the console's status table. Commands and map targets only go to vehicles heard in the last 10 s.
+
+Each run also leaves a small text file in `logs/`, `<date>_<time>_roster_events.txt`: one line for each vehicle joining, being identified, going dormant, waking or being forgotten, and for the connection going up or down. It's usually a few hundred bytes to a few KB, isn't a telemetry log, and can be ignored or deleted; it's there in case something odd needs explaining. ArduFleet writes the same file, in the same format, in its own log folder, so the two views can be compared line by line.
 
 Online maps come from OpenStreetMap. Keep the page open only while you need it, and follow their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
 
 ## Planned
-* Vehicles tracked as new, active, dormant or gone, using ArduFleet's code, with a choice to keep dormant vehicles forever or remove them.
 * A settings file, including connection strings for streams that aren't combined by a router.
 * Sending commands from the map. To do: today some old FlightBoard buttons still send commands as ID 253. ArduFleet treats a mode change it didn't make as a pilot taking over, and holds every vehicle.
 

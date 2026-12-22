@@ -7,11 +7,18 @@ import json
 import logging
 import math
 import os
+import sys
 import threading
 import time
 from io import BytesIO
 
-import cv2
+# Who's out there comes from ArduFleet's roster (ardufleet/roster.py, which stands alone). FleetView runs its
+# own copy on its own connection. FLEETVIEW_ARDUFLEET can point at another ArduFleet folder (for development).
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.environ.get('FLEETVIEW_ARDUFLEET') or os.path.join(HERE, 'external', 'ardufleet'))
+from ardufleet.roster import Link, Roster                                    # noqa: E402
+
+import cv2  # noqa: E402
 import dash
 import dash_leaflet as dl
 import numpy as np
@@ -116,7 +123,6 @@ TAKEOFF_ALT_MIN = 1
 TAKEOFF_ALT_MAX = 120
 
 # Command acknowledgements shown in each drone's status column
-AGENT_TIMEOUT_S = 30            # drop a drone from the board after this long with no heartbeat
 ACK_SHOW_SECONDS = 15           # how long the last result stays on the board
 ACK_CMD_NAMES = {               # short names for the commands FleetView sends
     mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM: 'ARM',
@@ -140,108 +146,89 @@ ACK_RESULT_NAMES = {            # MAV_RESULT -> (short text, success?)
     mavutil.mavlink.MAV_RESULT_FAILED: ('FAILED', False),
 }
 
+RETURNING = {'RTL', 'LAND', 'QRTL', 'QLAND', 'SMART_RTL', 'AUTO_RTL', 'AUTOLAND'}  # shown as "RTL ON"
+PRINTED = {'link', 'joined', 'identified', 'dormant', 'awake', 'forgotten', 'warning'}   # roster events printed
+
 # -----------------------------
 # MAVLink Receiver
 # -----------------------------
 class MAVLinkReceiver:
-    def __init__(self, connection_string='tcp:127.0.0.1:16000', system_id=253, ignored_sysids=None):
+    """
+    FleetView's connection. Which vehicles are there, and their position, mode, battery and so on, come
+    from the roster (`self.roster`, one Contact per system ID). This adds what only FleetView needs: the
+    results of its own commands, the cameras, and the targets set on the map.
+    """
+    def __init__(self, connection_string='tcp:127.0.0.1:16000', system_id=253, forget_s=None, status_s=10,
+                 events_to=None):
         self.connection_string = connection_string
         self.system_id = system_id
-        self.running = False
+        self.running = True
         self.lock = threading.Lock()
 
-        self.agents = {}          # sysid -> last heartbeat timestamp
-        self.gps_data = {}        # sysid -> (lat, lon, alt)
-        self.voltage_data = {}    # sysid -> voltage
-        self.batt_pct = {}
-        self.msg_type_counts = {} # sysid -> dict(msg_type -> count)
-        self.msg_window = {}      # sysid -> messages received in the current rate window
-        self.msg_rate = {}        # sysid -> messages per second (updated every RATE_WINDOW s)
-        self.camera_port = {}   # sysid -> int
-        self.heading = {}
+        self.camera_port = {}       # sysid -> int
         self.reinit = {}
-        self.armed_state = {}      # sysid -> bool
-        self.airborne_state = {}  # sysid -> bool
-        self.video_streams = {}  # sysid -> UDPVideoStream
-        self.video_ips = {}  # sysid -> IP of drone for video stream
+        self.video_streams = {}     # sysid -> MJPEGCamera
+        self.video_ips = {}         # sysid -> IP of drone for video stream
         self.video_ip_parts = {}
-        self.video_ports = {}  # sysid -> IP of drone for video stream
-        self.ignored_sysids = ignored_sysids or [0, 253, 254, 255]     # FleetView, ArduFleet and broadcast
+        self.video_ports = {}       # sysid -> port of drone for video stream
         self.is_capturing = {}
         self.targets = {}
         self.rtltargets = {}
+        self.last_ack = {}          # sysid -> (label, success, time received)
 
-        self.flight_mode = {}
-        self.flight_mode_str = {}
-        self.rtl_active = {}
-        self.last_ack = {}         # sysid -> (label, success, time received)
+        # The roster first, so it's there for the first message. The link connects in the background,
+        # so the web page starts even with no stream.
+        self.roster = Roster(own_ids={system_id}, forget_s=forget_s, on_event=self.on_event, events_to=events_to)
+        self.link = Link(connection_string, system_id, self.handle_message, self.on_link_event, must_connect=False)
+        self.mav = self.link.mav    # self.mav.command_long_send(...) etc.: one at a time, dropped if not connected
+        self.roster.link = self.link
+        self.roster.start()
+        if status_s:
+            threading.Thread(target=self.status_loop, args=(status_s,), daemon=True).start()
 
-        self.master = None          # connected by receive_loop, so the web page starts even with no stream
+    # --- who's there ---------------------------------------------------------------------------
+    def on_display(self, live=False):
+        """System IDs for the board and map: vehicles, and anything not identified yet (not ground
+        stations or routers). live=True leaves out the dormant."""
+        return [c.sysid for c in self.roster.contacts()
+                if (c.is_vehicle or not c.identified) and not (live and self.roster.state_of(c.sysid) == 'dormant')]
 
-        self.running = True
-        self.recv_thread = threading.Thread(target=self.receive_loop, daemon=True)
-        self.recv_thread.start()
-        self.hb_thread = threading.Thread(target=self.heartbeat_loop, daemon=True)
-        self.hb_thread.start()
-        self.health_thread = threading.Thread(target=self.health_loop, daemon=True)
-        self.health_thread.start()
-        self.rate_thread = threading.Thread(target=self.rate_loop, daemon=True)
-        self.rate_thread.start()
+    def commandable(self):
+        """Vehicles that can be sent a command: identified, and heard in the last few seconds"""
+        return self.roster.ids()
 
-    def reconnect_mavlink(self):
-        while True:
-            try:
-                if getattr(self, 'master', None):
-                    self.master.close()
-            except Exception:
-                pass
-            try:
-                self.master = mavutil.mavlink_connection(
-                    self.connection_string,
-                    source_system=self.system_id,
-                    dialect='ardupilotmega'
-                )
-                print(f"[INFO] Connected to {self.connection_string} with SYSID={self.system_id}")
-                break
-            except Exception as e:
-                print(f"[WARN] Connection failed: {e}. Retrying in 2s...")
-                time.sleep(2)
+    def on_event(self, kind, sysid, text):
+        if kind in PRINTED:
+            print(f"{time.strftime('%H:%M:%S')} [{sysid if sysid is not None else '--'}] {kind:<10} {text}", flush=True)
+        if kind in ('joined', 'forgotten') and sysid is not None:
+            with self.lock:
+                self.remove_agent(sysid)        # a new arrival starts clean
+        c = self.roster.get(sysid) if kind in ('joined', 'identified') else None
+        if c is not None and c.kind == 'plane':
+            # Most quadplanes call themselves plain planes: ask, as ArduFleet does
+            self.mav.param_request_read_send(sysid, c.compid or 1, b'Q_ENABLE', -1)
 
-    def receive_loop(self):
-        # The only thread that connects or reconnects
+    def on_link_event(self, kind, text):
+        self.roster.record(kind, None, text)        # into the events file, like the roster's own
+        self.on_event(kind, None, text)
+
+    def status_loop(self, every):
         while self.running:
-            if self.master is None:
-                self.reconnect_mavlink()
-            try:
-                msg = self.master.recv_match(blocking=True, timeout=1)
-            except Exception:
-                self.reconnect_mavlink()
-                continue
-            if msg:
-                self.handle_message(msg)
+            time.sleep(every)
+            title = (f"{time.strftime('%H:%M:%S')}  {self.connection_string} {'up' if self.link.up else 'DOWN'}   "
+                     f"{self.roster.summary()}")
+            print('\n' + self.roster.table(title), flush=True)
 
+    # --- hearing -------------------------------------------------------------------------------
     def handle_message(self, msg):
-        try:
-            sysid = msg.get_srcSystem()
-        except AttributeError:
+        c = self.roster.feed(msg)
+        if c is None or not c.is_vehicle or not c.is_main(msg.get_srcComponent()):
             return
-        if sysid in self.ignored_sysids:
-            return
+        sysid, t = c.sysid, msg.get_type()
 
         with self.lock:
-            if sysid not in self.agents:
-                self.agents[sysid] = time.time()
-                self.gps_data[sysid] = (0,0,0)
-                self.voltage_data[sysid] = 0.0
-                self.msg_type_counts[sysid] = {}
-                self.reinit[sysid] = False
-                self.heading[sysid] = 60
-
-            if msg.get_type() == "HEARTBEAT":
-                self.agents[sysid] = time.time()
-                armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
-                self.armed_state[msg.get_srcSystem()] = armed
-                self.flight_mode[msg.get_srcSystem()] = msg.custom_mode
+            if t == "HEARTBEAT":
+                self.reinit.setdefault(sysid, False)
                 if (sysid not in self.video_ips):
                     self.request_camera_ip(sysid)
                 elif (sysid not in self.camera_port):
@@ -253,40 +240,7 @@ class MAVLinkReceiver:
 
                 self.startCamClient(sysid)
 
-                mode_map = {
-                    0: "STABILIZE",
-                    3: "AUTO",
-                    4: "GUIDED",
-                    5: "LOITER",
-                    6: "RTL",
-                    9: "LAND"
-                }
-                if (msg.custom_mode==6 or msg.custom_mode==9):
-                    self.rtl_active[msg.get_srcSystem()]=True
-                else:
-                    self.rtl_active[msg.get_srcSystem()]=False
-
-                # Assuming msg.custom_mode contains the integer mode
-                self.flight_mode_str[msg.get_srcSystem()] = mode_map.get(msg.custom_mode, "unknown")
-
-                    
-
-            if msg.get_type() == "GPS_RAW_INT":
-                self.gps_data[sysid] = (msg.lat/1e7, msg.lon/1e7, msg.alt/1e3)
-
-            if msg.get_type() == "VFR_HUD":
-                self.heading[sysid] = msg.heading
-
-            if msg.get_type() == "SYS_STATUS":
-                if msg.voltage_battery != 0xFFFF:
-                    self.voltage_data[sysid] = msg.voltage_battery / 1000.0
-                self.batt_pct[sysid] = msg.battery_remaining
-
-            if msg.get_type() == "GLOBAL_POSITION_INT":
-                airborne = msg.relative_alt > 100  # >10cm
-                self.airborne_state[msg.get_srcSystem()] = airborne
-
-            if msg.get_type() == "COMMAND_ACK":
+            elif t == "COMMAND_ACK":
                 #Only ACKs for FleetView's own commands (ArduFleet's ACKs are addressed to 254)
                 if getattr(msg, 'target_system', 0) in (0, self.system_id):
                     cmd_name = ACK_CMD_NAMES.get(msg.command, f'CMD {msg.command}')
@@ -294,8 +248,10 @@ class MAVLinkReceiver:
                     self.last_ack[sysid] = (f'{cmd_name} {res_name}', ok, time.time())
                     print(f"[MAVLINK] SYSID {sysid} ACK: {cmd_name} -> {res_name}")
 
-            if msg.get_type() == 'PARAM_VALUE':
+            elif t == 'PARAM_VALUE':
                 param_id = msg.param_id.strip('\x00')
+                if param_id == 'Q_ENABLE' and msg.param_value >= 1 and c.kind == 'plane':
+                    self.roster.identify(sysid, 'vtol', 'Q_ENABLE is set')
                 if param_id == 'DJIL_CAM_PORT':
                     port = int(msg.param_value)
 
@@ -305,9 +261,7 @@ class MAVLinkReceiver:
 
                     print(f"[MAVLINK] SYSID {sysid} cam port = {port}")
 
-
                 if param_id.startswith("DJIL_CAM_IP_"):
-                    sysid = msg.get_srcSystem()
                     part = int(param_id[-1])  # 1..4
                     value = int(msg.param_value) & 0xFF  # each octet is 0..255
 
@@ -327,9 +281,6 @@ class MAVLinkReceiver:
                         ip_str = ".".join(str(o) for o in octets)
                         self.video_ips[sysid] = ip_str
                         print(f"[MAVLINK] SYSID={sysid} | Camera IP fully received: {ip_str}")
-
-            self.msg_type_counts[sysid][msg.get_type()] = self.msg_type_counts[sysid].get(msg.get_type(),0) + 1
-            self.msg_window[sysid] = self.msg_window.get(sysid,0) + 1
 
     def startCamClient(self, sysid):
         # Must have IP
@@ -369,82 +320,14 @@ class MAVLinkReceiver:
 
         print(f"[CAMERA] Started MJPEGCamera for SYSID {sysid} at {mjpeg_url}")
 
-    def heartbeat_loop(self):
-        while self.running:
-            try:
-                self.master.mav.heartbeat_send(
-                    type=mavutil.mavlink.MAV_TYPE_GCS,
-                    autopilot=mavutil.mavlink.MAV_AUTOPILOT_INVALID,
-                    base_mode=0,
-                    custom_mode=0,
-                    system_status=mavutil.mavlink.MAV_STATE_ACTIVE
-                )
-            except Exception:
-                pass                # not connected yet: receive_loop reconnects
-            time.sleep(1)
-
-    def rate_loop(self, window=5.0):
-        """Turn the per-window message counts into a msgs/s figure for the UI,
-        and drop drones that have stopped sending heartbeats"""
-        while self.running:
-            time.sleep(window)
-            with self.lock:
-                for sysid in self.agents:
-                    self.msg_rate[sysid] = self.msg_window.get(sysid,0) / window
-                self.msg_window = {}
-                now = time.time()
-                stale = [sysid for sysid, t in self.agents.items() if now - t > AGENT_TIMEOUT_S]
-                for sysid in stale:
-                    self.remove_agent(sysid)
-
     def remove_agent(self, sysid):
-        """Forget a drone (call with self.lock held). If it comes back it is re-added
-        as new, and its camera IP/port are requested again. Soft RTL and target
-        points are kept so they still apply on return."""
-        print(f"[INFO] SYSID {sysid} silent for >{AGENT_TIMEOUT_S}s, removing from board")
+        """Forget FleetView's own notes on a vehicle (call with self.lock held), when the roster drops it or
+        it comes back as something new: its camera IP/port are asked for again. Soft RTL and target points
+        are kept so they still apply on return."""
         self.stop_video_stream(sysid)
-        for d in (self.agents, self.gps_data, self.voltage_data, self.batt_pct,
-                  self.msg_type_counts, self.msg_window, self.msg_rate, self.camera_port,
-                  self.heading, self.reinit, self.armed_state, self.airborne_state,
-                  self.video_ips, self.video_ip_parts, self.video_ports, self.is_capturing,
-                  self.flight_mode, self.flight_mode_str, self.rtl_active, self.last_ack):
+        for d in (self.camera_port, self.reinit, self.video_ips, self.video_ip_parts, self.video_ports,
+                  self.is_capturing, self.last_ack):
             d.pop(sysid, None)
-
-    def health_loop(self):
-        if (True):
-            while self.running:
-                time.sleep(10)
-                timestamp = time.strftime("%H:%M:%S")
-                with self.lock:
-                    connected_sysids = sorted(self.agents.keys()); print(f"Connected clients @ {timestamp}: {connected_sysids}")
-        else:
-            while self.running:
-                time.sleep(5)
-                timestamp = time.strftime("%H:%M:%S")
-                with self.lock:
-                    print(f"\n--- System Health @ {timestamp} ---")
-                    for sysid in sorted(self.agents.keys()):
-                        last_hb = time.time() - self.agents[sysid]
-                        msg_counts = self.msg_type_counts.get(sysid, {})
-                        total_msgs = sum(msg_counts.values())
-                        print(f"SYSID={sysid}, last HB={last_hb:.1f}s ago, total msgs={total_msgs}")
-                        for msg_type, count in sorted(msg_counts.items()):
-                            print(f"    {msg_type}: {count}")
-                        self.msg_type_counts[sysid] = {}
-
-                        if last_hb >= 30:
-                            print(f"SYSID={sysid} heartbeat delayed ({last_hb:.1f}s) → setting reinit flag")
-                            self.reinit[sysid] = True
-                            self.stop_video_stream(sysid)  # stop stream safely
-
-                            # Clear IP and ports
-                            self.video_ips.pop(sysid, None)
-                            self.video_ports.pop(sysid, None)
-                            self.camera_port.pop(sysid, None)
-                            if hasattr(self, 'video_ip_parts'):
-                                self.video_ip_parts.pop(sysid, None)
-
-                    print("--- End Health ---\n")
 
     def stop_video_stream(self, sysid):
         """Stop camera stream for sysid, but keep state."""
@@ -460,7 +343,7 @@ class MAVLinkReceiver:
     # -----------------------------
     def send_arm(self, sysid):
         print(f"[MAVLINK] Arming SYSID {sysid}")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid, 0,
             mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
             0,      # confirmation
@@ -469,7 +352,7 @@ class MAVLinkReceiver:
 
     def send_takeoff(self, sysid, altitude=TAKEOFF_ALT_DEFAULT):
         print(f"[MAVLINK] Takeoff SYSID {sysid} to {altitude}m")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid, 0,
             mavutil.mavlink.MAV_CMD_NAV_TAKEOFF,
             0,
@@ -498,7 +381,7 @@ class MAVLinkReceiver:
         )
 
         # time_boot_ms set to 0 (safe)
-        self.master.mav.set_position_target_global_int_send(
+        self.mav.set_position_target_global_int_send(
             0,                   # time_boot_ms
             sysid,
             component,
@@ -516,7 +399,7 @@ class MAVLinkReceiver:
     def send_hold(self, sysid):
         print(f"[MAVLINK] Hold/Loiter SYSID {sysid}")
         # Switch to LOITER mode
-        self.master.mav.set_mode_send(
+        self.mav.set_mode_send(
             sysid,
             mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
             5  # PX4: 5=LOITER, ArduPilot may differ
@@ -525,7 +408,7 @@ class MAVLinkReceiver:
     def send_guided(self, sysid):
         print(f"[MAVLINK] Guided SYSID {sysid}")
         # Switch to GUIDED mode (ArduPilot)
-        self.master.mav.set_mode_send(
+        self.mav.set_mode_send(
             sysid,
             mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
             4  # ArduPilot: 4 = GUIDED
@@ -533,7 +416,7 @@ class MAVLinkReceiver:
 
     def send_land(self, sysid):
         print(f"[MAVLINK] Land SYSID {sysid}")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid, 0,
             mavutil.mavlink.MAV_CMD_NAV_LAND,
             0,
@@ -542,7 +425,7 @@ class MAVLinkReceiver:
 
     def send_rtl(self, sysid):
         print(f"[MAVLINK] Return to Launch SYSID {sysid}")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid, 0,
             mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH,
             0,
@@ -569,7 +452,8 @@ class MAVLinkReceiver:
     def send_softrtl(self, sysid):
         with self.lock:
             t = self.rtltargets.get(sysid)
-            current = self.gps_data.get(sysid)
+            c = self.roster.get(sysid)
+            current = (c.lat, c.lon) if c is not None and c.lat is not None else None
             if t is None:
                 print(f"[WARN] Soft RTL for SYSID {sysid}: no soft RTL point set yet")
                 return
@@ -594,7 +478,7 @@ class MAVLinkReceiver:
 
     def send_capture(self, sysid):
         print(f"[MAVLINK] Capture image SYSID {sysid}")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid, 0,
             mavutil.mavlink.MAV_CMD_IMAGE_START_CAPTURE,  # <--- changed command
             0,
@@ -610,7 +494,7 @@ class MAVLinkReceiver:
 
         print(f"[MAVLINK] Set gimbal pitch SYSID {sysid}: pitch={gpitch:.1f}°")
 
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid,                         # target_system
             component,                     # target_component (0 = autopilot)
             mavutil.mavlink.MAV_CMD_DO_MOUNT_CONTROL,  # 205
@@ -627,7 +511,7 @@ class MAVLinkReceiver:
     def send_trigger_interval(self, sysid, interval_ms=4000):
         print(f"[MAVLINK] Set camera trigger interval SYSID {sysid} interval={interval_ms}ms")
 
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid,                         # target_system
             0,                             # target_component (autopilot)
             mavutil.mavlink.MAV_CMD_DO_SET_CAM_TRIGG_INTERVAL,  # 214
@@ -644,7 +528,7 @@ class MAVLinkReceiver:
 
     def set_camera_photo(self, sysid):
         print(f"[MAVLINK] Set camera SYSID {sysid} to PHOTO mode")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid,                       # target_system
             0,                           # target_component (autopilot)
             mavutil.mavlink.MAV_CMD_SET_CAMERA_MODE,  # 179
@@ -655,7 +539,7 @@ class MAVLinkReceiver:
 
     def set_camera_video(self, sysid):
         print(f"[MAVLINK] Set camera SYSID {sysid} to VIDEO mode")
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid,
             0,
             mavutil.mavlink.MAV_CMD_SET_CAMERA_MODE,
@@ -669,7 +553,7 @@ class MAVLinkReceiver:
 
         print(f"[MAVLINK] Set camera SYSID {sysid} to INTERVAL mode with interval={interval_ms}ms")
         # Switch to IMAGE/INTERVAL mode first
-        self.master.mav.command_long_send( 
+        self.mav.command_long_send( 
             sysid,
             0,
             mavutil.mavlink.MAV_CMD_SET_CAMERA_MODE,
@@ -681,7 +565,7 @@ class MAVLinkReceiver:
     def send_stop_capture(self, sysid, camera_id=0):
         print(f"[MAVLINK] Stop image capture SYSID {sysid} camera_id={camera_id}")
 
-        self.master.mav.command_long_send(
+        self.mav.command_long_send(
             sysid,                         # target_system
             0,                             # target_component (autopilot)
             mavutil.mavlink.MAV_CMD_IMAGE_STOP_CAPTURE,  # 2001
@@ -697,7 +581,7 @@ class MAVLinkReceiver:
         self.is_capturing[sysid]=False
 
     def request_camera_port(self, sysid):
-        self.master.mav.param_request_read_send(
+        self.mav.param_request_read_send(
             sysid,
             mavutil.mavlink.MAV_COMP_ID_AUTOPILOT1,
             b'DJIL_CAM_PORT',
@@ -707,7 +591,7 @@ class MAVLinkReceiver:
     def request_camera_ip(self, sysid, part: int=1):
         #Request a specific part (1–4) of the camera server IP from the drone.
         param_name = f'DJIL_CAM_IP_{part}'.encode('ascii')
-        self.master.mav.param_request_read_send(
+        self.mav.param_request_read_send(
             sysid,
             mavutil.mavlink.MAV_COMP_ID_AUTOPILOT1,
             param_name,
@@ -750,7 +634,21 @@ def cam_btn_style(style):
 CONN = os.environ.get('FLEETVIEW_CONN', 'tcp:127.0.0.1:16000')
 # Map tiles: online (OpenStreetMap) unless FLEETVIEW_TILES names a folder of {z}/{x}/{y}.jpg tiles.
 TILES = os.environ.get('FLEETVIEW_TILES', '')
-receiver = MAVLinkReceiver(connection_string=CONN, system_id=253)
+# Seconds of silence before a vehicle is dropped from the board. Empty: keep it, tagged dormant.
+FORGET = os.environ.get('FLEETVIEW_FORGET', '').strip()
+# Seconds between status tables on the console. 0: none.
+STATUS = os.environ.get('FLEETVIEW_STATUS', '10').strip() or '0'
+# The roster's events file: who joined, went quiet or was forgotten. Empty: a new one in logs/ each run.
+# 'off': none. Anything else: the file to add to.
+EVENTS = os.environ.get('FLEETVIEW_EVENTS', '').strip()
+if EVENTS.lower() == 'off':
+    EVENTS = None
+elif not EVENTS:
+    EVENTS = os.path.join('logs', time.strftime('%Y-%m-%d_%H%M%S') + '_roster_events.txt')
+receiver = MAVLinkReceiver(connection_string=CONN, system_id=253, forget_s=float(FORGET) if FORGET else None,
+                           status_s=float(STATUS), events_to=EVENTS)
+if receiver.roster.events_path:
+    print(f'Roster events: {receiver.roster.events_path}', flush=True)
 
 # Load default values from JSON
 with open("assets/defaults.json", "r") as f:
@@ -1080,20 +978,28 @@ button_style = {
     'borderRadius': '4px'
 }
     
-def create_agent_bar(sysid, last_hb, gps, batt, msgs, armed, airborne, camera_port, mode, rtlactive, ack=None):
+def _shown(value, fmt, missing='-'):
+    return missing if value is None else format(value, fmt)
+
+
+def create_agent_bar(sysid, last_hb, gps, batt, msgs, armed, airborne, camera_port, mode, rtlactive, ack=None,
+                     kind=None, state=None):
+    """One vehicle's row. Values not heard yet are None (gps is lat, lon, alt)."""
     bar_height = '8vh'  # relative height instead of fixed 120px
     divider_height = '6vh'
+    hb_text = 'never' if last_hb == float('inf') else f'{last_hb:.2f}s'
+    title = f"SYSID: {sysid} {kind or '?'}" + (' (dormant)' if state == 'dormant' else '')
 
     return html.Div(
         id=f"agent-bar-{sysid}",
         children=[
             # SYSID + info
             html.Div([
-                html.Div(f"SYSID: {sysid}",
+                html.Div(title,
                          style={'fontWeight': 'bold','fontSize': 'clamp(12px, 1.5vw, 18px)','lineHeight':'1.1','fontFamily':'monospace'}),
-                html.Div(f"HB: {last_hb:.2f}s", style={'fontSize': 'clamp(10px, 1vw, 14px)'}),
+                html.Div(f"HB: {hb_text}", style={'fontSize': 'clamp(10px, 1vw, 14px)'}),
                 html.Div(f"Msgs/s: {msgs:.1f}", style={'fontSize': 'clamp(10px, 1vw, 14px)'}),
-                html.Div(f"Mode: {mode}", style={'fontSize': 'clamp(10px, 1vw, 14px)'})
+                html.Div(f"Mode: {mode or '?'}", style={'fontSize': 'clamp(10px, 1vw, 14px)'})
             ], style={
                 'display': 'flex','flexDirection':'column','justifyContent':'center',
                 #'width':'12vw',
@@ -1126,10 +1032,10 @@ def create_agent_bar(sysid, last_hb, gps, batt, msgs, armed, airborne, camera_po
 
             # GPS / Alt / Volt column
             html.Div([
-                html.Div(f"Lat: {gps[0]:.6f}", style={'fontSize':'clamp(10px,1vw,14px)'}),
-                html.Div(f"Lon: {gps[1]:.6f}", style={'fontSize':'clamp(10px,1vw,14px)'}),
-                html.Div(f"Alt: {gps[2]:.1f}", style={'fontSize':'clamp(10px,1vw,14px)'}),
-                html.Div(f"Batt: {batt:.1f}%", style={'fontSize':'clamp(10px,1vw,14px)'})
+                html.Div(f"Lat: {_shown(gps[0], '.6f')}", style={'fontSize':'clamp(10px,1vw,14px)'}),
+                html.Div(f"Lon: {_shown(gps[1], '.6f')}", style={'fontSize':'clamp(10px,1vw,14px)'}),
+                html.Div(f"Alt: {_shown(gps[2], '.1f')}", style={'fontSize':'clamp(10px,1vw,14px)'}),
+                html.Div(f"Batt: {'?' if batt is None else f'{batt:.0f}%'}", style={'fontSize':'clamp(10px,1vw,14px)'})
             ], style={
                 'display':'flex',
                 'flexDirection':'column',
@@ -1320,79 +1226,71 @@ def center_map_on_agents(n_clicks):
     if n_clicks is None:
         return dash.no_update, dash.no_update
 
-    with receiver.lock:
-        agents = list(receiver.agents.keys())
-        if not agents:
-            return dash.no_update, dash.no_update
+    # collect positions
+    placed = [receiver.roster.get(sysid) for sysid in receiver.on_display()]
+    lats = [c.lat for c in placed if c is not None and c.lat is not None]
+    lons = [c.lon for c in placed if c is not None and c.lat is not None]
 
-        # collect GPS positions
-        lats = []
-        lons = []
-        for sysid in agents:
-            gps = receiver.gps_data.get(sysid)
-            if gps is not None:
-                lats.append(gps[0])
-                lons.append(gps[1])
+    if not lats or not lons:
+        return dash.no_update, dash.no_update
 
-        if not lats or not lons:
-            return dash.no_update, dash.no_update
+    # compute mean
+    mean_lat = sum(lats)/len(lats)
+    mean_lon = sum(lons)/len(lons)
 
-        # compute mean
-        mean_lat = sum(lats)/len(lats)
-        mean_lon = sum(lons)/len(lons)
+    # simple zoom estimation based on span
+    lat_span = max(lats) - min(lats)
+    lon_span = max(lons) - min(lons)
+    max_span = max(lat_span, lon_span)
 
-        # simple zoom estimation based on span
-        lat_span = max(lats) - min(lats)
-        lon_span = max(lons) - min(lons)
-        max_span = max(lat_span, lon_span)
+    if max_span < 0.0005:
+        zoom = 20
+    elif max_span < 0.001:
+        zoom = 19
+    elif max_span < 0.005:
+        zoom = 18
+    elif max_span < 0.01:
+        zoom = 17
+    elif max_span < 0.02:
+        zoom = 16
+    elif max_span < 0.05:
+        zoom = 15
+    elif max_span < 0.1:
+        zoom = 14
+    else:
+        zoom = 12
 
-        if max_span < 0.0005:
-            zoom = 20
-        elif max_span < 0.001:
-            zoom = 19
-        elif max_span < 0.005:
-            zoom = 18
-        elif max_span < 0.01:
-            zoom = 17
-        elif max_span < 0.02:
-            zoom = 16
-        elif max_span < 0.05:
-            zoom = 15
-        elif max_span < 0.1:
-            zoom = 14
-        else:
-            zoom = 12
-
-        return [mean_lat, mean_lon], zoom
+    return [mean_lat, mean_lon], zoom
 
 @app.callback(
     Output('agent-container', 'children'),
     Input('interval-agents', 'n_intervals')
 )
 def update_dashboard(n):
-    with receiver.lock:
-        agents = sorted(receiver.agents.keys())  # <-- ensures ascending SYSID order
-        return [
-            create_agent_bar(
-                sysid=sysid,
-                last_hb=time.time() - receiver.agents.get(sysid, 0),
-                gps=receiver.gps_data.get(sysid, (0,0,0)),
-                batt=receiver.batt_pct.get(sysid, 0),
-                msgs=receiver.msg_rate.get(sysid, 0),
-                armed=receiver.armed_state.get(sysid, False),
-                airborne=receiver.airborne_state.get(sysid, False),
-                camera_port=(
-                    receiver.video_streams[sysid].get_frame_base64()
-                    if sysid in receiver.video_streams and receiver.video_streams[sysid] is not None
-                    else None
-                ),
-                # camera_port = None
-                mode=receiver.flight_mode_str.get(sysid,"NA"),
-                rtlactive=receiver.rtl_active.get(sysid,False),
-                ack=receiver.last_ack.get(sysid)
-            )
-            for sysid in agents
-        ]
+    bars = []
+    for sysid in receiver.on_display():         # ascending SYSID order
+        c = receiver.roster.get(sysid)
+        if c is None:
+            continue
+        with receiver.lock:
+            cam = receiver.video_streams.get(sysid)
+            ack = receiver.last_ack.get(sysid)
+        bars.append(create_agent_bar(
+            sysid=sysid,
+            last_hb=c.age('heartbeat'),
+            gps=(c.lat, c.lon, c.alt if c.alt is not None else c.alt_msl),
+            batt=c.battery,
+            msgs=c.rate,
+            armed=bool(c.armed),
+            airborne=c.airborne,
+            camera_port=cam.get_frame_base64() if cam is not None else None,
+            mode=c.mode,
+            rtlactive=c.mode in RETURNING,
+            ack=ack,
+            kind=c.kind,
+            state=receiver.roster.state_of(sysid),
+        ))
+    return bars
 
 # -----------------------------
 # Callbacks to maximise/minimise map
@@ -1417,42 +1315,42 @@ def toggle_agents_bar(n):
 )
 def update_map_markers(n):
     markers = []
-    with receiver.lock:
-        for sysid in receiver.agents.keys():
-            gps = receiver.gps_data.get(sysid, (0, 0, 0))
-            lat, lon, _alt = gps
-            if lat != 0 and lon != 0:
-                icon_url = f"/assets/blueNumberMarkers/number_{sysid}.png"  # blue version
-                markers.append(
-                    dl.Marker(
-                        position=[lat, lon],
-                        children=dl.Tooltip(f"SYSID: {sysid}, Alt: {_alt}"),
-                        icon={
-                            "iconUrl": icon_url,
-                            "iconSize": [48,48],
-                            "iconAnchor": [24, 48],
-                        },
-                        zIndexOffset=1000
-                    )
+    for sysid in receiver.on_display():
+        c = receiver.roster.get(sysid)
+        if c is not None and c.lat is not None:
+            lat, lon = c.lat, c.lon
+            _alt = c.alt if c.alt is not None else c.alt_msl
+            heading = c.heading or 0
+            dormant = ' (dormant)' if receiver.roster.state_of(sysid) == 'dormant' else ''
+            icon_url = f"/assets/blueNumberMarkers/number_{sysid}.png"  # blue version
+            markers.append(
+                dl.Marker(
+                    position=[lat, lon],
+                    children=dl.Tooltip(f"SYSID: {sysid} {c.kind or '?'}{dormant}, Alt: {_shown(_alt, '.1f')}"),
+                    icon={
+                        "iconUrl": icon_url,
+                        "iconSize": [48,48],
+                        "iconAnchor": [24, 48],
+                    },
+                    zIndexOffset=1000
                 )
+            )
 
-                # Arrow icon pointing toward current heading (blue)
-                size = 120
-                blue_arrow_icon_url = get_blue_arrow_icon_url(receiver.heading[sysid])  # assuming your function can take color
-                anchor_x, anchor_y = compute_arrow_anchor((size, size), receiver.heading[sysid])
-                gps = receiver.gps_data.get(sysid)
-                lat, lon, _alt = gps
-                markers.append(
-                    dl.Marker(
-                        position=[lat,lon],  # same position as the target marker
-                        icon={
-                            "iconUrl": blue_arrow_icon_url,
-                            "iconSize": [size, size],
-                            "iconAnchor": [anchor_x, anchor_y]
-                        },
-                        zIndexOffset=999  # below drone marker
-                    )
+            # Arrow icon pointing toward current heading (blue)
+            size = 120
+            blue_arrow_icon_url = get_blue_arrow_icon_url(heading)
+            anchor_x, anchor_y = compute_arrow_anchor((size, size), heading)
+            markers.append(
+                dl.Marker(
+                    position=[lat,lon],  # same position as the target marker
+                    icon={
+                        "iconUrl": blue_arrow_icon_url,
+                        "iconSize": [size, size],
+                        "iconAnchor": [anchor_x, anchor_y]
+                    },
+                    zIndexOffset=999  # below drone marker
                 )
+            )
     return markers
 
 # --- Soft RTL targets on a separate layer ---
@@ -1469,7 +1367,7 @@ def set_soft_rtl(n_clicks, lat, lon, alt):
         return dash.no_update
 
     with receiver.lock:
-        agents = list(receiver.agents.keys())
+        agents = receiver.commandable()
         if not agents:
             return dash.no_update
         num_drones = len(agents)
@@ -1538,7 +1436,7 @@ def set_targets(n_clicks, lat, lon, alt, radius, offset, tgtalt):
 
     # --- 2. Perform calculations ---
     with receiver.lock:
-        agents = list(receiver.agents.keys())
+        agents = receiver.commandable()
         if not agents:
             return dash.no_update
         num_targets = len(agents)
@@ -1742,7 +1640,7 @@ def set_stack(n_clicks, lat, lon, alts_text, spacing, heading):
         return dash.no_update, f"STACK: bad altitude list ({e})"
 
     with receiver.lock:
-        agents = sorted(receiver.agents.keys())     # lowest SYSID gets the first altitude
+        agents = receiver.commandable()             # lowest SYSID gets the first altitude
     if not agents:
         return dash.no_update, "STACK: no drones connected"
     if len(alts) < len(agents):
@@ -1987,7 +1885,7 @@ def send_command(sysid: int, action: str, takeoff_alt=TAKEOFF_ALT_DEFAULT):
 def send_command_all(action: str, takeoff_alt=TAKEOFF_ALT_DEFAULT):
     """Send a MAVLink command to all known drones."""
     with receiver.lock:
-        sysids = list(receiver.agents.keys())
+        sysids = receiver.commandable()
     for sysid in sysids:
         send_command(sysid, action, takeoff_alt)
 
