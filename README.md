@@ -3,8 +3,6 @@ By Kieran Wood <kieran.wood@manchester.ac.uk>, Aerospace Systems Lab, The Univer
 
 A live map of every ArduPilot vehicle on a MAVLink stream, in your web browser. It's the companion to [ArduFleet](https://github.com/aerospace-systems-lab/ardufleet): ArduFleet flies the fleet, FleetView shows it. FleetView doesn't need ArduFleet to be running. It is not an official ArduPilot project.
 
-> **Early version.** This is the old FlightBoard, moved here and being reworked. It has only been tested in simulation.
-
 ## Running it
 **On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050. The first start also takes about 10 s to draw the map icons. Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
 
