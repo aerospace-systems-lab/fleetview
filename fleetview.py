@@ -151,7 +151,7 @@ class MAVLinkReceiver:
     def status_loop(self, every):
         while self.running:
             time.sleep(every)
-            title = (f"{time.strftime('%H:%M:%S')}  {self.connection_string} {'up' if self.link.up else 'DOWN'}   "
+            title = (f"{time.strftime('%H:%M:%S')}  {self.connection_string} {getattr(self.link, 'status', None) or ('up' if self.link.up else 'DOWN')}   "
                      f"{self.roster.summary()}")
             print('\n' + self.roster.table(title), flush=True)
 
