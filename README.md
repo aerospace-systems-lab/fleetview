@@ -92,6 +92,7 @@ FleetView has no camera or gimbal controls. The old FlightBoard ones are in this
 
 ## Planned
 * A settings file, including connection strings for streams that aren't combined by a router.
+* Telling quadplanes from planes with no request at all. A quadplane's heartbeat says FIXED_WING unless its `Q_MAV_TYPE` is set (for example 20, VTOL_QUADROTOR), and `EXTENDED_SYS_STATE`, whose VTOL state also tells, isn't streamed unless asked for. So FleetView asks: for that message, and for `Q_ENABLE`, once each and never waiting for the answer. On a stream that can't carry requests back, set `Q_MAV_TYPE` on the quadplanes (and in the simulator's quadplane parameters) so the heartbeat says VTOL; check first that your ground station copes with it.
 
 ## Citing
 If you use FleetView in research, please cite it: see [CITATION.cff](CITATION.cff), or the "Cite this repository" button on GitHub.
