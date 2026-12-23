@@ -52,6 +52,8 @@ The [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-mul
 | `FLEETVIEW_EVENTS` | empty (new file) | The roster's events file. Empty writes a new `logs/<date>_<time>_roster_events.txt` each run, `off` writes none, and anything else is the file to add to. |
 | `FLEETVIEW_BROWSER` | on | FleetView prints the page's address and opens it in the default browser once it's ready. `off` only prints it. |
 | `FLEETVIEW_META` | `fleet_meta.json` (next to fleetview.py) | The file of vehicle names, groups, colours, expected types and hidden IDs (see [Fleet details](#fleet-details-optional)). There's no need for one. |
+| `FLEETVIEW_ADDONS` | empty (none) | [Add-ons](#add-ons) to load, such as `radius,proximity`. Empty: FleetView as it is. |
+| `FLEETVIEW_ADDON_PATH` | empty | Folders to look in for add-ons before `addons/`, separated by `;` (`:` on Linux), for add-ons kept elsewhere, such as a private repository. |
 | `FLEETVIEW_ARDUFLEET` | `external/ardufleet` | The ArduFleet folder to take the roster from, for trying a newer ArduFleet. |
 
 FleetView uses MAVLink system ID 253. ArduFleet uses 254, so both can share one router.
@@ -113,7 +115,17 @@ Arm is a plain arm, in whatever mode the vehicle is in (GUIDED if it refuses bec
 
 ArduFleet treats a mode change it didn't make as a pilot taking over. So pressing these while ArduFleet is flying a mission makes it hold every vehicle and stop the mission. That's meant: FleetView's buttons are a way to step in.
 
-FleetView has no camera or gimbal controls. The old FlightBoard ones are in this repository's history, up to commit `cd5db92`.
+FleetView has no camera or gimbal controls. The old FlightBoard ones are in this repository's history, up to commit `cd5db92`; an add-on is the place for them now.
+
+## Add-ons
+Small extras for a particular mission, or another way of looking at the fleet, without changing FleetView: each is one Python file in `addons/` (or a folder `FLEETVIEW_ADDON_PATH` names), loaded by naming it in `FLEETVIEW_ADDONS`. An add-on can put controls in the map's panel, below a line under the GOTO boxes; add a column to each vehicle's FlightBoard row (shown when the board is expanded); draw on the map; add buttons after the ALL buttons; and see every MAVLink message. It sends commands the way the board's buttons do. Add-ons are meant for simple things: anything that must run for minutes and react when something goes wrong belongs in an [ArduFleet](https://github.com/aerospace-systems-lab/ardufleet) script.
+
+Two come with FleetView, as examples to copy:
+
+* **radius**: double-click the middle, set **Radius (m)** and press **Set targets**. Every vehicle a command can reach gets its own spot on the circle, in system ID order clockwise from north, shown as a ring with its number. Nothing moves until **Go all** (which asks first) or a vehicle's own **Go** on the board sends it, at the GOTO alt for things that fly. Copters turn to face the middle; planes circle their spot; rovers and boats stop on it. The board shows how far each has still to go, and a green dot once it's within 3 m.
+* **proximity**: a red line between any two vehicles closer than **Warn within (m)**, height included, and each vehicle's nearest neighbour on the board. Pairs that are both on the ground are left out. It only looks: it sends nothing.
+
+`addons.py` says what an add-on can define, and `addon.py` is everything it may use from FleetView; an add-on imports only `addon`, so FleetView's own code can change without breaking it. An add-on that fails to load, or fails while running, is named in the console and skipped, and FleetView carries on. Add-ons are loaded when FleetView starts: restart it to change them.
 
 ## The code
 `python fleetview.py` puts the parts together. Each file has one job:
@@ -131,6 +143,7 @@ FleetView has no camera or gimbal controls. The old FlightBoard ones are in this
 | `board.py`, `assets/board.js` | the FlightBoard: rows are sent when the board changes shape, and twice a second only the values, which `board.js` writes into the rows |
 | `buttons.py` | what the command buttons do |
 | `map_view.py`, `assets/map.js` | the map's markers, goto point and centring; `map.js` turns each heading arrow in the frame it moves |
+| `addons.py`, `addon.py`, `addons/` | [add-ons](#add-ons): loading them and their places on the page; what they may use; the examples |
 
 ## Planned
 * A settings file, including connection strings for streams that aren't combined by a router.

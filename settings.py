@@ -38,6 +38,9 @@ HOST = os.environ.get('FLEETVIEW_HOST', '127.0.0.1')
 PORT = 8050
 # Open the page in the browser once it's ready. 'off': only print its address.
 BROWSER = os.environ.get('FLEETVIEW_BROWSER', '').strip().lower() not in ('off', '0', 'no')
+# Add-ons (addons.py): their names, and folders to look in besides addons/ (separated by ;, or : on Linux)
+ADDONS = [n for n in os.environ.get('FLEETVIEW_ADDONS', '').replace(',', ' ').split() if n]
+ADDON_PATH = [f for f in os.environ.get('FLEETVIEW_ADDON_PATH', '').replace(';', os.pathsep).split(os.pathsep) if f.strip()]
 
 # Where the map opens, and the starting heights in the boxes
 with open(os.path.join(HERE, 'assets', 'defaults.json')) as f:

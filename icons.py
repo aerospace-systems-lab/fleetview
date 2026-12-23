@@ -43,6 +43,20 @@ def pin(number, colour, w=32, h=37):
     return im.resize((w, h), Image.LANCZOS)
 
 
+def target(number, colour, size=30):
+    """A target for a vehicle (add-ons): a white disc ringed in its colour, the number in its colour. Its
+    centre is the spot."""
+    s = SCALE
+    im = Image.new('RGBA', (size * s, size * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    ring = 4 * s
+    d.ellipse([s, s, (size - 1) * s, (size - 1) * s], fill=(255, 255, 255, 235), outline=colour, width=ring)
+    text = str(number)
+    f = _font({1: 15, 2: 13, 3: 10}[len(text)] * s)
+    d.text((size / 2 * s, size / 2 * s), text, font=f, fill=colour, anchor='mm')
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def arrow(colour, size=200):
     """Pointing up (north), with a round-ended shaft and an open head"""
     s = SCALE
@@ -99,6 +113,8 @@ def _png(kind, colour, n):
     rgb = tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4))
     if kind == 'pin':
         im = pin(n, rgb)
+    elif kind == 'target':
+        im = target(n, rgb)
     else:   # the arrow a little lighter than the pin, pointing north (n is 0): the browser turns it
         im = _arrow(tuple(round(c + (255 - c) * 0.35) for c in rgb))
     out = io.BytesIO()
@@ -117,18 +133,23 @@ def _arrow(rgb):
 
 
 def serve_icon(kind, colour, n):
-    if kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not (n == 0 if kind == 'arrow' else 0 <= n <= 255):
+    if kind not in ('pin', 'target', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not (n == 0 if kind == 'arrow' else 0 <= n <= 255):
         return 'No such icon', 404
     return Response(_png(kind, colour, n), mimetype='image/png', headers={'Cache-Control': 'max-age=86400'})
 
 
 def add_routes(server):
-    """/icon/pin/<rrggbb>/<sysid>.png and /icon/arrow/<rrggbb>/0.png on the page's web server"""
+    """/icon/pin/<rrggbb>/<sysid>.png, /icon/target/<rrggbb>/<sysid>.png and /icon/arrow/<rrggbb>/0.png on the
+    page's web server"""
     server.add_url_rule('/icon/<kind>/<colour>/<int:n>.png', 'serve_icon', serve_icon)
 
 
 def pin_url(colour, sysid):
     return f"/icon/pin/{colour.lstrip('#')}/{sysid}.png"
+
+
+def target_url(colour, sysid):
+    return f"/icon/target/{colour.lstrip('#')}/{sysid}.png"
 
 
 ARROW_SIZE = 240     # pixels on the map, the arrow's base at the centre

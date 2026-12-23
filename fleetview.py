@@ -5,7 +5,8 @@
 
 The parts: settings (FLEETVIEW_* and assets/defaults.json), receiver (the MAVLink connection and the commands),
 shared (the one receiver and the fleet details), tiles and icons (and their web routes), layout (the page),
-board (the FlightBoard), buttons (what the command buttons do) and map_view (the map's callbacks).
+board (the FlightBoard), buttons (what the command buttons do) and map_view (the map's callbacks). Add-ons
+(addons.py) are optional extras, each one file, that use only addon.py.
 """
 import logging
 import os
@@ -25,12 +26,17 @@ import layout
 import board                    # noqa: F401
 import buttons                  # noqa: F401
 import map_view                 # noqa: F401
+import addons
+
+addons.load()                   # FLEETVIEW_ADDONS, if any: before the page is made, as they add to it
 
 receiver, META = shared.receiver, shared.META      # for anything that imports fleetview
 
 icons.ensure(os.path.join(settings.HERE, 'assets'))
 app = dash.Dash(__name__)
 app.index_string = layout.INDEX_STRING
+if addons.css():
+    app.index_string = app.index_string.replace('</head>', f'<style>\n{addons.css()}\n</style>\n</head>', 1)
 app.layout = layout.page()
 tiles.add_routes(app.server)
 icons.add_routes(app.server)

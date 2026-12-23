@@ -9,6 +9,7 @@ import dash
 import dash_leaflet as dl
 from dash import ClientsideFunction, Input, Output, State, callback, clientside_callback
 
+import addons
 from board import _shown
 from icons import ARROW_SIZE, arrow_url, pin_url
 from receiver import FLYING
@@ -154,7 +155,7 @@ def update_map_markers(n, show_hidden):
                     zIndexOffset=500
                 )
             )
-    return {'markers': markers + targets, 'headings': headings}
+    return {'markers': markers + targets + addons.map_layers(show_hidden), 'headings': headings}
 
 
 # The markers go to the map through the browser (assets/map.js), which keeps the headings and turns each

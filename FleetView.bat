@@ -14,6 +14,8 @@ rem Seconds between status tables in this window. 0: none.
 set STATUS=10
 rem The roster's small events file (joined, dormant, forgotten...). Empty: a new one in logs\ each run. off: none.
 set EVENTS=
+rem Add-ons to load from the addons folder, such as radius,proximity. Empty: none, FleetView as it is.
+set ADDONS=
 
 cd /d "%~dp0"
 title FleetView
@@ -35,5 +37,6 @@ set FLEETVIEW_TILES=%TILES%
 set FLEETVIEW_FORGET=%FORGET%
 set FLEETVIEW_STATUS=%STATUS%
 set FLEETVIEW_EVENTS=%EVENTS%
+set FLEETVIEW_ADDONS=%ADDONS%
 ".venv\Scripts\python.exe" fleetview.py
 pause

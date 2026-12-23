@@ -4,6 +4,7 @@
 """
 FleetView's MAVLink connection: who's there (ArduFleet's roster), and the six commands its buttons send.
 """
+import math
 import os
 import sys
 import threading
@@ -85,6 +86,8 @@ class MAVLinkReceiver:
         self.params = {}            # sysid -> {name: value}, the few FleetView reads
         self._job = {}              # sysid -> number of its newest command; older ones stop
         self._current = threading.local()   # the command running on this thread
+        self.listeners = []         # add-ons' on_message(msg, contact): every message, after the roster
+        self._listener_errors = set()
 
         # The roster first, so it's there for the first message. The link connects in the background,
         # so the web page starts even with no stream.
@@ -144,6 +147,15 @@ class MAVLinkReceiver:
     # --- hearing -------------------------------------------------------------------------------
     def handle_message(self, msg):
         c = self.roster.feed(msg)
+        for listener in self.listeners:
+            try:
+                listener(msg, c)
+            except Exception as e:      # an add-on's mistake must not stop the stream; said once per kind
+                said = (listener, msg.get_type())
+                if said not in self._listener_errors:
+                    self._listener_errors.add(said)
+                    print(f"{time.strftime('%H:%M:%S')} [--] warning    add-on could not handle {msg.get_type()}: "
+                          f"{e!r}", flush=True)
         if c is None or not c.is_vehicle or not c.is_main(msg.get_srcComponent()):
             return
         sysid, t = c.sysid, msg.get_type()
@@ -176,8 +188,9 @@ class MAVLinkReceiver:
     # and the vehicle's own ArduPilot behaviour, but once: no retries or confirmation loops. The result
     # shows in the vehicle's status column. ArduFleet sees a mode change it didn't make as a pilot taking
     # over, so pressing these while it flies a mission makes it hold every vehicle.
-    def command(self, sysid, action, takeoff_alt=None, goto=None, goto_alt=None):
-        """Start one command on one vehicle. Returns at once, with a line for the page."""
+    def command(self, sysid, action, takeoff_alt=None, goto=None, goto_alt=None, yaw=None):
+        """Start one command on one vehicle. Returns at once, with a line for the page. yaw (degrees, goto
+        only): the way a copter faces once it's there; other types ignore it."""
         c = self.roster.get(sysid)
         if c is None or sysid not in self.commandable():
             return f'{sysid}: not heard in the last few seconds, nothing sent'
@@ -185,7 +198,7 @@ class MAVLinkReceiver:
             return f"{c.kind or '?'} {sysid}: no {action}"
         with self.lock:
             job = self._job[sysid] = self._job.get(sysid, 0) + 1
-        args = {'takeoff': (takeoff_alt,), 'goto': (goto, goto_alt)}.get(action, ())
+        args = {'takeoff': (takeoff_alt,), 'goto': (goto, goto_alt, yaw)}.get(action, ())
         threading.Thread(target=self._run, args=(c, job, action, args), name=f'cmd-{sysid}', daemon=True).start()
         return f'{action} sent to {c.kind} {sysid}'
 
@@ -259,18 +272,20 @@ class MAVLinkReceiver:
             time.sleep(0.05)
         return None
 
-    def _target(self, c, lat, lon, alt):
-        """A position target (copter, rover, boat, and a hovering quadplane's hold). These get no answer, so
-        it's sent three times."""
+    def _target(self, c, lat, lon, alt, yaw=None):
+        """A position target (copter, rover, boat, and a hovering quadplane's hold), facing `yaw` degrees if
+        given. These get no answer, so it's sent three times."""
         mask = (mav.POSITION_TARGET_TYPEMASK_VX_IGNORE | mav.POSITION_TARGET_TYPEMASK_VY_IGNORE |
                 mav.POSITION_TARGET_TYPEMASK_VZ_IGNORE | mav.POSITION_TARGET_TYPEMASK_AX_IGNORE |
                 mav.POSITION_TARGET_TYPEMASK_AY_IGNORE | mav.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
-                mav.POSITION_TARGET_TYPEMASK_YAW_IGNORE | mav.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
+                mav.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
+        if yaw is None:
+            mask |= mav.POSITION_TARGET_TYPEMASK_YAW_IGNORE
         for _ in range(3):
             self._still_mine(c)
             self.mav.set_position_target_global_int_send(
                 0, c.sysid, c.compid or 1, mav.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, mask,
-                int(lat * 1e7), int(lon * 1e7), alt, 0, 0, 0, 0, 0, 0, 0, 0)
+                int(lat * 1e7), int(lon * 1e7), alt, 0, 0, 0, 0, 0, 0, math.radians(yaw or 0), 0)
             time.sleep(0.3)
 
     def _expect(self, result, what):
@@ -326,8 +341,9 @@ class MAVLinkReceiver:
         self._expect(self._command(c, mav.MAV_CMD_NAV_TAKEOFF, [0, 0, 0, 0, 0, 0, alt]), 'TAKEOFF')
         return f'TKOFF {alt:g}m', f'TAKEOFF to {alt:g} m'
 
-    def _goto(self, c, point, alt):
-        """Fly or drive to the double-clicked point, at the GOTO height (things that fly)"""
+    def _goto(self, c, point, alt, yaw=None):
+        """Fly or drive to the double-clicked point (or an add-on's), at the GOTO height (things that fly).
+        A copter given `yaw` turns to face that way."""
         if not point:
             raise CommandError('NO POINT', 'pick a goto point first: double-click the map, or type it in')
         lat, lon = point
@@ -346,7 +362,7 @@ class MAVLinkReceiver:
         if c.kind in ('plane', 'vtol'):
             self._reposition(c, lat, lon, alt)
         else:
-            self._target(c, lat, lon, alt)
+            self._target(c, lat, lon, alt, yaw if c.kind == 'copter' else None)
         return 'GOTO OK', f'GOTO {lat:.6f}, {lon:.6f}' + (f' at {alt:g} m' if c.kind in FLYING else '')
 
     def _hold(self, c):

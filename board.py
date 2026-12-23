@@ -16,6 +16,7 @@ import time
 import dash
 from dash import ClientsideFunction, Input, Output, State, callback, clientside_callback, html
 
+import addons
 from receiver import ACK_SHOW_SECONDS, ACTIONS, COMMANDS, RETURNING, mav
 from settings import HERE
 from shared import META, receiver
@@ -60,7 +61,7 @@ def row_shape(sysid, c):
     """What decides how the row is built. When any of this changes, the board is sent again."""
     dormant = receiver.roster.state_of(sysid) == 'dormant'
     return (sysid, c.kind, META.name(sysid), META.colour(sysid), META.is_hidden(sysid), dormant,
-            bool(META.wrong_type(sysid, c.kind)))
+            bool(META.wrong_type(sysid, c.kind)), addons.row_shape(sysid, c))
 
 
 def row_values(sysid, c):
@@ -79,7 +80,7 @@ def row_values(sysid, c):
                                     'dormant: not heard for a while' if dormant else None,
                                     'hidden in fleet_meta.json' if META.is_hidden(sysid) else None,
                                     META.notes(sysid)) if t)
-    return {
+    values = {
         't': f"{'! ' if wrong else ''}SYSID {sysid} {label}",
         'tt': tooltip,
         # Four lines either way: with a name, it takes the second line and heartbeat and rate share the third
@@ -98,6 +99,9 @@ def row_values(sysid, c):
         'b': f"Batt: {'?' if c.battery is None else f'{c.battery:.0f}%'}",
         'hb': 'ok' if last_hb < 3.5 else 'late' if last_hb < 9.5 else 'lost',     # the row's colour
     }
+    if addons.LOADED:
+        values['x'] = addons.row_values(sysid, c)       # the add-ons' columns
+    return values
 
 
 def command_button(sysid, action, kind):
@@ -108,12 +112,13 @@ def command_button(sysid, action, kind):
 
 def build_row(shape, v):
     """
-    One vehicle's row: four columns (name, status, position, commands), each with a class. Each value's element
+    One vehicle's row: four columns (name, status, position, commands), each with a class, and any add-ons'
+    columns before the commands. Each value's element
     has an id, r<sysid>-<key>, so board.js can find it. The colour tab down its left edge is the same as its map
     pin. The notes from fleet_meta.json are only in the SYSID line's tooltip, so they don't pop up as the mouse
     crosses the board.
     """
-    sysid, kind, name, colour, hidden, dormant, wrong = shape
+    sysid, kind, name, colour, hidden, dormant, wrong, _ = shape
     r = f'r{sysid}-'
     if name:
         middle = [html.Div(name, title=name, className='line line-name'),
@@ -142,6 +147,7 @@ def build_row(shape, v):
             ], className='agent-col col-status'),
             html.Div([html.Div(v[key], id=r + key, className='line') for key in ('la', 'lo', 'al', 'b')],
                      className='agent-col col-pos'),
+            *(addons.columns(sysid, receiver.roster.get(sysid)) if addons.LOADED else []),
             html.Div([command_button(sysid, action, kind) for action in COMMANDS], className='agent-col col-cmds'),
         ],
     )

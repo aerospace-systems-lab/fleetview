@@ -5,6 +5,7 @@
 import dash_leaflet as dl
 from dash import dcc, html
 
+import addons
 import settings
 from receiver import ALT_MAX, ALT_MIN
 from tiles import MAPS, map_label, offline_layer, online_layer
@@ -138,6 +139,7 @@ def page():
                 html.Button("HOLD ALL", id="hold-all", n_clicks=0, style={**BTN_STYLE, 'marginRight': '6px'}),
                 html.Button("LAND ALL", id="land-all", n_clicks=0, style={**BTN_STYLE, 'marginRight': '6px'}),
                 html.Button("RTL ALL", id="rtl-all", n_clicks=0, style=BTN_STYLE),
+                *addons.buttons(),                  # add-ons' own (addons.py), if any
 
                 # Confirm dialogs for ALL buttons (not HOLD: that one should be quick)
                 dcc.ConfirmDialog(id='confirm-arm-all', message='Are you sure you want to ARM ALL vehicles?'),
@@ -188,6 +190,8 @@ def page():
                             )],
                             html.Div(id='goto-text', children='Double-click the map, or type a point',
                                      style={'fontSize': '11px', 'marginTop': '2px', 'color': '#555'}),
+                            # Below a line: the add-ons' own controls (addons.py), if any
+                            *addons.panels(),
                         ],
                         style={
                             'position': 'absolute',   # float above map

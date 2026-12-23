@@ -46,6 +46,23 @@ window.dash_clientside.fleetview = Object.assign({}, window.dash_clientside.flee
                 c.title = v.c[2];
                 c.classList.toggle('bad', !v.c[1]);
             }
+            // Add-ons' columns (addons.py): text, or {text, title, on}, into r<sysid>-x-<key>
+            for (const [key, x] of Object.entries(v.x || {})) {
+                const e = el('x-' + key);
+                if (!e || x === null || x === undefined) {
+                    continue;
+                }
+                const o = typeof x === 'object' ? x : {text: x};
+                if (o.text !== undefined && e.textContent !== o.text) {
+                    e.textContent = o.text;
+                }
+                if (o.title !== undefined && e.title !== o.title) {
+                    e.title = o.title;
+                }
+                if (o.on !== undefined && e.dataset.on !== o.on) {
+                    e.dataset.on = o.on;
+                }
+            }
         }
         return window.dash_clientside.no_update;
     }

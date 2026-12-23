@@ -186,7 +186,24 @@
     gap: 4px;
 }
 
+/* Add-ons' columns (addons.py): their width is set on each */
+.col-addon {
+    align-items: flex-start;
+    gap: 2px;
+}
+.addon-value {
+    font-size: 13px;
+    line-height: 17px;
+    white-space: nowrap;
+}
+.addon-btn {
+    height: 26px;
+    width: auto;
+    padding: 0 10px;
+}
+
 /* Collapsed, HD landscape (the default): name, and the status dots without the last command */
+#agents-bar.collapsed .col-addon:not(.show-collapsed),
 #agents-bar.collapsed .col-pos,
 #agents-bar.collapsed .col-cmds,
 #agents-bar.collapsed .cmd-box {
@@ -206,6 +223,7 @@
 /* Collapsed, portrait: name and mode only */
 @media (orientation: portrait) {
     #agents-bar.collapsed .col-status,
+    #agents-bar.collapsed .col-addon,
     #agents-bar.collapsed .col-pos,
     #agents-bar.collapsed .line-hb,
     #agents-bar.collapsed .line-rate {
@@ -375,4 +393,53 @@
     height: 100%;
     display: block;
     transform-origin: 50% 50%;
+}
+
+/* Add-ons' part of the map's panel (addons.py): a line, a heading, then their controls */
+.addon-divider {
+    border-top: 2px solid #8a8a8a;
+    margin: 8px 0 4px;
+}
+.addon-title {
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 4px;
+}
+.addon-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+}
+.addon-panel button {
+    height: 30px;
+    border-radius: 6px;
+    border: 1px solid #bbb;
+    background: #f7f7f7;
+    font-weight: 600;
+    cursor: pointer;
+}
+.addon-panel input {
+    width: 100%;
+    height: 28px;
+    box-sizing: border-box;
+    font-size: 13px;
+}
+
+/* Add-ons' little map labels (addon.label) */
+.addon-label-icon {
+    background: none;
+    border: none;
+    text-align: center;
+    pointer-events: none;
+}
+.addon-label {
+    display: inline-block;
+    font-size: 10px;
+    line-height: 12px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.85);
+    color: #222;
+    white-space: nowrap;
 }
