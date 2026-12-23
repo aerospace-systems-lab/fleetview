@@ -48,15 +48,85 @@
     padding: 4px;
 }
 
-/* One vehicle */
+/* One vehicle. The tab down its left edge takes its colour (board.py); the background says how long since its
+   last heartbeat (board.js keeps data-hb up to date): green, amber after 3.5 s, red after 9.5 s. */
 .agent-row {
     display: flex;
     align-items: stretch;
     border: 1px solid #ddd;
+    border-left: 8px solid #ccc;
     border-radius: 10px;
     padding: 4px 6px;
     margin: 4px 0;
     box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    background: #d4f4dd;
+}
+.agent-row[data-hb="late"] {
+    background: #fff4c2;
+}
+.agent-row[data-hb="lost"] {
+    background: #f4d4d4;
+}
+
+/* Status lights: green on, red off, grey unknown (or not a vehicle) */
+.status-line {
+    display: flex;
+    align-items: center;
+    margin-bottom: 1px;
+}
+.light {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    flex: 0 0 auto;
+    border: 1px solid #333;
+    border-radius: 50%;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+    background: #BDBDBD;
+}
+.light[data-on="on"] {
+    background: #4CAF50;
+}
+.light[data-on="off"] {
+    background: #F44336;
+}
+.light-label {
+    font-size: 13px;
+    margin-left: 5px;
+    white-space: nowrap;
+}
+
+/* The last command's result: a little console line, white for done, red for refused */
+.cmd-box {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffffff;
+    background: #2b2b2b;
+    border-radius: 3px;
+    padding: 1px 4px;
+    box-sizing: border-box;
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 0.2vh;
+}
+.cmd-box.bad {
+    color: #ff7b7b;
+}
+
+/* Each row's command buttons */
+.cmd-btn {
+    width: 100%;
+    height: 100%;
+    font-size: 13px;
+    padding: 0 2px;
+    border-radius: 4px;
+}
+.cmd-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
 }
 
 /* Columns: fixed widths, so nothing moves as values change. The line between columns is each column's
@@ -182,10 +252,14 @@
 .agent-row.dormant,
 .agent-row.hidden {
     color: #6f6f6f;
+    background: #e4e4e4;
 }
 .agent-row.hidden {
     border-style: dashed;
-    border-color: #999;
+    border-left-style: solid;       /* the colour tab stays solid */
+    border-top-color: #999;
+    border-right-color: #999;
+    border-bottom-color: #999;
 }
 .agent-row.wrong {
     box-shadow: 0 0 0 2px #d32f2f;

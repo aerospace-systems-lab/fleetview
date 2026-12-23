@@ -20,8 +20,8 @@ from shared import META, receiver
     prevent_initial_call=True
 )
 def vehicle_button(n_clicks, takeoff_alt, goto_point, goto_alt):
-    # The agent bars are rebuilt every 500 ms, which also fires this callback with fresh
-    # buttons (n_clicks = 0). Only act on the button that was actually clicked.
+    # The board's rows are rebuilt when a vehicle joins, leaves or changes, which also fires this callback with
+    # fresh buttons (n_clicks = 0). Only act on the button that was actually clicked.
     btn_id = ctx.triggered_id
     if not btn_id or not ctx.triggered or not ctx.triggered[0]['value']:
         return dash.no_update

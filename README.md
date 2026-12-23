@@ -128,7 +128,7 @@ FleetView has no camera or gimbal controls. The old FlightBoard ones are in this
 | `tiles.py` | offline tile sets and the map layers that show them |
 | `icons.py` | map pins and arrows in each vehicle's colour, and the few icons drawn on first run |
 | `layout.py` | the page |
-| `board.py` | the FlightBoard's rows |
+| `board.py`, `assets/board.js` | the FlightBoard: rows are sent when the board changes shape, and twice a second only the values, which `board.js` writes into the rows |
 | `buttons.py` | what the command buttons do |
 | `map_view.py` | the map's markers, goto point and centring |
 

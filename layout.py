@@ -23,7 +23,6 @@ BTN_STYLE = {
     'cursor': 'pointer',            # pointer on hover
     'transition': 'all 0.2s ease',  # smooth hover transition
 }
-DISABLED_BTN_STYLE = {'opacity': 0.35, 'cursor': 'not-allowed'}
 
 INDEX_STRING = '''
 <!DOCTYPE html>
@@ -251,8 +250,12 @@ def page():
             'flexDirection': 'row'
         }),
 
-        dcc.Interval(id='interval-agents', interval=500, n_intervals=0),  # agent bars
-        dcc.Interval(id='interval-map', interval=250, n_intervals=0),     # map markers
+        dcc.Interval(id='interval-agents', interval=500, n_intervals=0),  # the board's values (and rows, if changed)
+        dcc.Interval(id='interval-map', interval=500, n_intervals=0),     # map markers
+        dcc.Interval(id='interval-centre', interval=500, n_intervals=0),  # until the once-off centring is done
+        dcc.Store(id='board-shape'),                # which board this page has (board.py)
+        dcc.Store(id='board-values'),               # the board's values, written into its rows by board.js
+        dcc.Store(id='board-applied'),              # board.js's (unused) output
         dcc.Store(id='goto-point'),                 # [lat, lon] of the last double-click
         dcc.Store(id='auto-centred', data=False),   # the once-off "centre on first vehicle" has happened
         dcc.Store(id='show-hidden', data=False),    # show the IDs fleet_meta.json hides

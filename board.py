@@ -3,38 +3,27 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE.
 """
 The FlightBoard: one row per vehicle, in groups (fleet_meta.json), then the dormant, then the hidden if shown.
-Rebuilt twice a second. Its widths, and which columns show when collapsed, are in assets/agents_bar.css.
+
+Twice a second the server sends only what changes in each row (heartbeat age, mode, lights, position and so
+on: a few hundred bytes a vehicle), and assets/board.js writes those into the rows already on the page. The rows
+themselves are sent again only when the board's shape changes: a vehicle joins, leaves, goes dormant, is
+identified, or its group, name or hidden state changes. Widths, colours, and which columns show when collapsed,
+are in assets/agents_bar.css.
 """
 import os
 import time
 
-from dash import Input, Output, callback, html
+import dash
+from dash import ClientsideFunction, Input, Output, State, callback, clientside_callback, html
 
-from layout import DISABLED_BTN_STYLE
 from receiver import ACK_SHOW_SECONDS, ACTIONS, COMMANDS, RETURNING, mav
 from settings import HERE
 from shared import META, receiver
 
-
-def hb_color(last_hb):
-    if last_hb < 3.5:
-        return '#d4f4dd'  # green
-    elif last_hb < 9.5:
-        return '#fff4c2'  # amber
-    else:
-        return '#f4d4d4'  # red
-
-# Command buttons in each row (the grid is in assets/agents_bar.css)
-
-button_style = {
-    'width': '100%',
-    'height': '100%',
-    'fontSize': '13px',
-    'padding': '0 2px',
-    'borderRadius': '4px'
-}
-
-
+# Vehicle type symbols (assets/ardupilot_vehicle_icons/mono: drawn in the text's colour), by roster kind
+KIND_ICONS = {k: f'/assets/ardupilot_vehicle_icons/mono/{k}.svg' for k in ('copter', 'plane', 'vtol', 'rover', 'boat', 'sub', 'gcs')
+              if os.path.exists(os.path.join(HERE, 'assets', 'ardupilot_vehicle_icons', 'mono', f'{k}.svg'))}
+LIGHTS = (('a', 'Armed'), ('f', 'Airborne'), ('q', 'RTL ON'))      # value key, label
 
 
 def kind_label(c):
@@ -49,11 +38,6 @@ def kind_label(c):
     return 'vtol'
 
 
-# Vehicle type symbols (assets/ardupilot_vehicle_icons/mono: drawn in the text's colour), by roster kind
-KIND_ICONS = {k: f'/assets/ardupilot_vehicle_icons/mono/{k}.svg' for k in ('copter', 'plane', 'vtol', 'rover', 'boat', 'sub', 'gcs')
-              if os.path.exists(os.path.join(HERE, 'assets', 'ardupilot_vehicle_icons', 'mono', f'{k}.svg'))}
-
-
 def kind_icon(kind):
     """The type's symbol (ground stations too), or an empty space the same size (others, not heard yet)"""
     if kind in KIND_ICONS:
@@ -65,128 +49,102 @@ def _shown(value, fmt, missing='-'):
     return missing if value is None else format(value, fmt)
 
 
+def _light(value):
+    return 'unknown' if value is None else ('on' if value else 'off')
+
+
+# -----------------------------
+# A row's two parts: its shape (rebuilt rarely) and its values (sent twice a second)
+# -----------------------------
+def row_shape(sysid, c):
+    """What decides how the row is built. When any of this changes, the board is sent again."""
+    dormant = receiver.roster.state_of(sysid) == 'dormant'
+    return (sysid, c.kind, META.name(sysid), META.colour(sysid), META.is_hidden(sysid), dormant,
+            bool(META.wrong_type(sysid, c.kind)))
+
+
+def row_values(sysid, c):
+    """Everything in the row that changes, as the text and states board.js writes into it"""
+    with receiver.lock:
+        ack = receiver.last_ack.get(sysid)
+    v = c.is_vehicle            # a ground station or the like: no mode, and grey lights
+    name, wrong = META.name(sysid), META.wrong_type(sysid, c.kind)
+    dormant = receiver.roster.state_of(sysid) == 'dormant'
+    label = kind_label(c)
+    last_hb = c.age('heartbeat')
+    hb = 'never' if last_hb == float('inf') else f'{last_hb:.1f}s'
+    recent = ack is not None and (time.time() - ack[2]) <= ACK_SHOW_SECONDS
+    alt = c.alt if c.alt is not None else c.alt_msl
+    tooltip = '\n'.join(t for t in (f"SYSID {sysid} {name or ''} {label}".replace('  ', ' '), wrong,
+                                    'dormant: not heard for a while' if dormant else None,
+                                    'hidden in fleet_meta.json' if META.is_hidden(sysid) else None,
+                                    META.notes(sysid)) if t)
+    return {
+        't': f"{'! ' if wrong else ''}SYSID {sysid} {label}",
+        'tt': tooltip,
+        # Four lines either way: with a name, it takes the second line and heartbeat and rate share the third
+        'h': f'HB: {hb} {c.rate:.1f}/s' if name else f'HB: {hb}' + (' dormant' if dormant else ''),
+        'r': None if name else f'Msgs/s: {c.rate:.1f}',
+        'm': f"Mode: {(c.mode or '?') if v else '-'}",
+        'a': _light(bool(c.armed) if v else None),
+        'f': _light(c.airborne if v else None),
+        'q': _light(c.mode in RETURNING if v else None),
+        # The last command's result, as a little console line: white for done, red for refused
+        'c': [f'> {ack[0]}' if recent else '>', bool(not recent or ack[1]),
+              (ack[3] if len(ack) > 3 and ack[3] else ack[0]) if recent else 'Last command from FleetView'],
+        'la': f"Lat: {_shown(c.lat, '.6f')}",
+        'lo': f"Lon: {_shown(c.lon, '.6f')}",
+        'al': f"Alt: {_shown(alt, '.1f')}",
+        'b': f"Batt: {'?' if c.battery is None else f'{c.battery:.0f}%'}",
+        'hb': 'ok' if last_hb < 3.5 else 'late' if last_hb < 9.5 else 'lost',     # the row's colour
+    }
+
+
 def command_button(sysid, action, kind):
     label = 'Surface' if (action == 'land' and kind == 'sub') else action.upper() if action == 'rtl' else action.capitalize()
-    usable = action in ACTIONS.get(kind, ())
-    return html.Button(label, id={'type': 'agent-btn', 'index': f'{sysid}-{action}'}, n_clicks=0, disabled=not usable,
-                       style=button_style if usable else {**button_style, **DISABLED_BTN_STYLE})
+    return html.Button(label, id={'type': 'agent-btn', 'index': f'{sysid}-{action}'}, n_clicks=0,
+                       disabled=action not in ACTIONS.get(kind, ()), className='cmd-btn')
 
 
-def create_agent_bar(sysid, last_hb, gps, batt, msgs, armed, airborne, mode, rtlactive, ack=None,
-                     kind=None, state=None, label=None, colour=None, name=None, hidden=False, wrong=None, notes=None):
+def build_row(shape, v):
     """
-    One vehicle's row: four columns (name, status, position, commands), each with a class. The widths, and
-    which columns show when the side bar is collapsed, are in assets/agents_bar.css, by screen size.
-    Values not heard yet are None (gps is lat, lon, alt). colour is the tab down its left edge (the same as
-    its map pin), name and notes its name and notes from fleet_meta.json (the notes only in the tooltip of its
-    SYSID, so they don't pop up as the mouse crosses the board), wrong a line saying it isn't the type the
-    file expects.
+    One vehicle's row: four columns (name, status, position, commands), each with a class. Each value's element
+    has an id, r<sysid>-<key>, so board.js can find it. The colour tab down its left edge is the same as its map
+    pin. The notes from fleet_meta.json are only in the SYSID line's tooltip, so they don't pop up as the mouse
+    crosses the board.
     """
-    dormant = state == 'dormant'
-    hb = 'never' if last_hb == float('inf') else f'{last_hb:.1f}s'
-    title = f"{'! ' if wrong else ''}SYSID {sysid} {label or kind or '?'}"
-    tooltip = '\n'.join(t for t in (f"SYSID {sysid} {name or ''} {label or kind or '?'}".replace('  ', ' '), wrong,
-                                    'dormant: not heard for a while' if dormant else None,
-                                    'hidden in fleet_meta.json' if hidden else None, notes) if t)
-    if name:        # four lines either way: the name takes the second, heartbeat and rate share the third
+    sysid, kind, name, colour, hidden, dormant, wrong = shape
+    r = f'r{sysid}-'
+    if name:
         middle = [html.Div(name, title=name, className='line line-name'),
-                  html.Div(f"HB: {hb} {msgs:.1f}/s", className='line line-hb')]
+                  html.Div(v['h'], id=r + 'h', className='line line-hb')]
     else:
-        middle = [html.Div(f"HB: {hb}" + (' dormant' if dormant else ''), className='line line-hb'),
-                  html.Div(f"Msgs/s: {msgs:.1f}", className='line line-rate')]
+        middle = [html.Div(v['h'], id=r + 'h', className='line line-hb'),
+                  html.Div(v['r'], id=r + 'r', className='line line-rate')]
     classes = 'agent-row' + (' dormant' if dormant else '') + (' hidden' if hidden else '') + (' wrong' if wrong else '')
-    style = {'backgroundColor': '#e4e4e4' if dormant or hidden else hb_color(last_hb)}
-    if colour:
-        style['borderLeft'] = f'8px solid {colour}'
     return html.Div(
-        id=f"agent-bar-{sysid}",
+        id=f'agent-bar-{sysid}',
         className=classes,
-        style=style,
+        style={'borderLeftColor': colour} if colour else None,
+        **{'data-hb': v['hb']},
         children=[
             html.Div([
-                html.Div([kind_icon(kind), title], title=tooltip, className='line name-title'),
+                html.Div([kind_icon(kind), html.Span(v['t'], id=r + 't')], id=r + 'tt', title=v['tt'],
+                         className='line name-title'),
                 *middle,
-                html.Div(f"Mode: {mode or '?'}", className='line'),
+                html.Div(v['m'], id=r + 'm', className='line'),
             ], className='agent-col col-name'),
             html.Div([
-                status_indicator(armed, "Armed"),
-                status_indicator(airborne, "Airborne"),
-                status_indicator(rtlactive, "RTL ON"),
-                ack_indicator(ack),         # result of the last command sent from FleetView
+                *[html.Div([html.Span(id=r + key, className='light', title=label, **{'data-on': v[key]}),
+                            html.Span(label, title=label, className='light-label')], className='status-line')
+                  for key, label in LIGHTS],
+                html.Div(v['c'][0], id=r + 'c', title=v['c'][2], className='cmd-box' + ('' if v['c'][1] else ' bad')),
             ], className='agent-col col-status'),
-            html.Div([
-                html.Div(f"Lat: {_shown(gps[0], '.6f')}", className='line'),
-                html.Div(f"Lon: {_shown(gps[1], '.6f')}", className='line'),
-                html.Div(f"Alt: {_shown(gps[2], '.1f')}", className='line'),
-                html.Div(f"Batt: {'?' if batt is None else f'{batt:.0f}%'}", className='line'),
-            ], className='agent-col col-pos'),
-            html.Div(
-                [command_button(sysid, action, kind) for action in COMMANDS],     # unique IDs for the callback
-                className='agent-col col-cmds'),
+            html.Div([html.Div(v[key], id=r + key, className='line') for key in ('la', 'lo', 'al', 'b')],
+                     className='agent-col col-pos'),
+            html.Div([command_button(sysid, action, kind) for action in COMMANDS], className='agent-col col-cmds'),
         ],
     )
-
-
-def status_square(is_on, label):
-    return html.Div(
-        title=label,
-        style={
-            'width': '11px',
-            'height': '11px',
-            'flex': '0 0 auto',
-            'marginBottom': '0',  # remove margin from the circle itself
-            'backgroundColor': '#BDBDBD' if is_on is None else ('#4CAF50' if is_on else '#F44336'),
-            'border': '1px solid #333',
-            'borderRadius': '50%',
-            'boxShadow': '0 1px 2px rgba(0,0,0,0.2)',
-        }
-    )
-
-def ack_indicator(ack):
-    """The last command's result, as a little console line so it doesn't read as a status light: white for
-    done, red for refused, an empty prompt when nothing recent. The full text is the tooltip."""
-    recent = ack is not None and (time.time() - ack[2]) <= ACK_SHOW_SECONDS
-    text = f'> {ack[0]}' if recent else '>'
-    tooltip = (ack[3] if len(ack) > 3 and ack[3] else ack[0]) if recent else 'Last command from FleetView'
-    return html.Div(text, title=tooltip, className='cmd-box', style={
-        'fontFamily': "'Courier New', Courier, monospace", 'fontSize': '12px', 'fontWeight': 'bold',
-        'color': '#ffffff' if not recent or ack[1] else '#ff7b7b', 'backgroundColor': '#2b2b2b',
-        'borderRadius': '3px', 'padding': '1px 4px', 'boxSizing': 'border-box', 'width': '100%',
-        'whiteSpace': 'nowrap', 'overflow': 'hidden', 'textOverflow': 'ellipsis', 'marginTop': '0.2vh',
-    })
-
-def status_indicator(is_on, label, tooltip=None):
-    return html.Div(
-        [
-            status_square(is_on, tooltip or label),
-            html.Span(
-                label,
-                title=tooltip or label,
-                style={
-                    'fontSize': '13px',
-                    'marginLeft': '5px',
-                    'whiteSpace': 'nowrap',
-                }
-            )
-        ],
-        style={
-            'display': 'flex',
-            'alignItems': 'center',
-            'marginBottom': '1px'
-        }
-    )
-
-
-# -----------------------------
-# Callbacks
-# -----------------------------
-@callback(
-    Output('show-hidden', 'data'),
-    Input('show-hidden-btn', 'n_clicks'),
-    prevent_initial_call=True
-)
-def toggle_hidden(n):
-    return bool(n and n % 2 == 1)
 
 
 def board_sections(show_hidden):
@@ -206,53 +164,64 @@ def board_sections(show_hidden):
     return sections, len(hidden)
 
 
+# -----------------------------
+# Callbacks
+# -----------------------------
+@callback(
+    Output('show-hidden', 'data'),
+    Input('show-hidden-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def toggle_hidden(n):
+    return bool(n and n % 2 == 1)
+
+
 @callback(
     Output('agent-container', 'children'),
+    Output('board-shape', 'data'),
+    Output('board-values', 'data'),
     Output('show-hidden-btn', 'children'),
     Output('show-hidden-btn', 'title'),
     Input('interval-agents', 'n_intervals'),
     Input('show-hidden', 'data'),
+    State('board-shape', 'data'),
 )
-def update_dashboard(n, show_hidden):
+def update_board(n, show_hidden, shape_on_page):
+    """The values every time; the rows too if this page's board has a different shape (or none yet). Each
+    page says which shape it has, so several browsers on one FleetView each get what they need."""
     sections, n_hidden = board_sections(show_hidden)
-    bars = []
-    for i, ids in enumerate(sections):
-        if i:
-            bars.append(html.Div(className='group-gap'))     # a thicker line between groups
-        bars += [bar for bar in (vehicle_bar(sysid) for sysid in ids) if bar is not None]
+    built = []                  # per section: [(shape, values)]
+    for ids in sections:
+        rows = []
+        for sysid in ids:
+            c = receiver.roster.get(sysid)
+            if c is not None:
+                rows.append((row_shape(sysid, c), row_values(sysid, c)))
+        if rows:
+            built.append(rows)
+    shape = str(hash(repr([bool(show_hidden)] + [[s for s, _ in rows] for rows in built])))
+    values = {str(s[0]): v for rows in built for s, v in rows}
+    if shape == shape_on_page:
+        children = dash.no_update
+    else:
+        children = []
+        for i, rows in enumerate(built):
+            if i:
+                children.append(html.Div(className='group-gap'))     # a thicker line between groups
+            children += [build_row(s, v) for s, v in rows]
     button = f"{'Hide' if show_hidden else 'Show'} hidden ({n_hidden})"
     tip = (f'IDs hidden in {META.path}: {", ".join(map(str, sorted(META.hidden))) or "none"}' if META.loaded else
            f'Nothing is hidden: list IDs under "hide" in {META.path} (see fleet_meta.example.json)')
-    return bars, button, tip
+    return children, shape, values, button, tip
 
 
-def vehicle_bar(sysid):
-    c = receiver.roster.get(sysid)
-    if c is None:
-        return None
-    with receiver.lock:
-        ack = receiver.last_ack.get(sysid)
-    v = c.is_vehicle            # a ground station or the like: no mode or status lights (grey)
-    return create_agent_bar(
-        sysid=sysid,
-        last_hb=c.age('heartbeat'),
-        gps=(c.lat, c.lon, c.alt if c.alt is not None else c.alt_msl),
-        batt=c.battery,
-        msgs=c.rate,
-        armed=bool(c.armed) if v else None,
-        airborne=c.airborne if v else None,
-        mode=c.mode if v else '-',
-        rtlactive=c.mode in RETURNING if v else None,
-        ack=ack,
-        kind=c.kind,
-        label=kind_label(c),
-        state=receiver.roster.state_of(sysid),
-        colour=META.colour(sysid),
-        name=META.name(sysid),
-        notes=META.notes(sysid),
-        hidden=META.is_hidden(sysid),
-        wrong=META.wrong_type(sysid, c.kind),
-    )
+# The values go into the rows in the browser (assets/board.js), with no round trip and no rebuild
+clientside_callback(
+    ClientsideFunction(namespace='fleetview', function_name='board'),
+    Output('board-applied', 'data'),
+    Input('board-values', 'data'),
+)
+
 
 @callback(
     Output("agents-bar", "className"),

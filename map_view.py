@@ -12,7 +12,7 @@ import dash_leaflet as dl
 from dash import Input, Output, State, callback
 
 from board import _shown
-from icons import arrow_url, pin_url
+from icons import arrow_heading, arrow_url, pin_url
 from receiver import FLYING
 from shared import META, receiver
 from tiles import MAPS, map_label, offline_layer
@@ -64,19 +64,21 @@ def center_map_on_agents(n_clicks):
 @callback(
     Output('agent-map', 'viewport', allow_duplicate=True),
     Output('auto-centred', 'data'),
-    Input('interval-agents', 'n_intervals'),
-    State('auto-centre', 'value'),
+    Output('interval-centre', 'disabled'),
+    Input('interval-centre', 'n_intervals'),
+    Input('auto-centre', 'value'),
     State('auto-centred', 'data'),
     prevent_initial_call=True
 )
 def centre_on_first_vehicle(n, on, done):
-    """Once, when the page opens: move from the default place to the first vehicles heard"""
+    """Once, when the page opens: move from the default place to the first vehicles heard. Its timer stops once
+    that's done, or while the box is unticked (ticking it again starts it, if it hasn't happened yet)."""
     if done or not on:
-        return dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update, True
     view = fleet_view()
     if view is None:
-        return dash.no_update, dash.no_update
-    return view, True
+        return dash.no_update, dash.no_update, False
+    return view, True, True
 
 
 # -----------------------------
@@ -117,7 +119,7 @@ def update_map_markers(n, show_hidden):
 
         # Arrow pointing along its heading, a lighter shade of its colour
         size = 120
-        anchor_x, anchor_y = compute_arrow_anchor((size, size), heading)
+        anchor_x, anchor_y = compute_arrow_anchor((size, size), arrow_heading(heading))   # as it's drawn
         markers.append(
             dl.Marker(
                 position=[lat, lon],

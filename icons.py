@@ -112,7 +112,8 @@ def _arrow(rgb):
 
 
 def serve_icon(kind, colour, n):
-    if kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not 0 <= n <= 359:
+    if (kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not 0 <= n <= 359
+            or (kind == 'arrow' and n % ARROW_STEP)):
         return 'No such icon', 404
     return Response(_png(kind, colour, n), mimetype='image/png', headers={'Cache-Control': 'max-age=86400'})
 
@@ -126,5 +127,13 @@ def pin_url(colour, sysid):
     return f"/icon/pin/{colour.lstrip('#')}/{sysid}.png"
 
 
+ARROW_STEP = 5       # degrees. Each new heading is a new image to draw (about 4 ms) and fetch, so not every degree.
+
+
+def arrow_heading(heading):
+    """The heading the arrow is drawn at: to the nearest ARROW_STEP degrees"""
+    return int(round((heading or 0) / ARROW_STEP) * ARROW_STEP) % 360
+
+
 def arrow_url(colour, heading):
-    return f"/icon/arrow/{colour.lstrip('#')}/{int(round(heading or 0)) % 360}.png"
+    return f"/icon/arrow/{colour.lstrip('#')}/{arrow_heading(heading)}.png"
