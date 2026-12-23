@@ -50,12 +50,12 @@ def kind_label(c):
 
 
 # Vehicle type symbols (assets/ardupilot_vehicle_icons/mono: drawn in the text's colour), by roster kind
-KIND_ICONS = {k: f'/assets/ardupilot_vehicle_icons/mono/{k}.svg' for k in ('copter', 'plane', 'vtol', 'rover', 'boat', 'sub')
+KIND_ICONS = {k: f'/assets/ardupilot_vehicle_icons/mono/{k}.svg' for k in ('copter', 'plane', 'vtol', 'rover', 'boat', 'sub', 'gcs')
               if os.path.exists(os.path.join(HERE, 'assets', 'ardupilot_vehicle_icons', 'mono', f'{k}.svg'))}
 
 
 def kind_icon(kind):
-    """The type's symbol, or an empty space the same size (ground stations, others, not heard yet)"""
+    """The type's symbol (ground stations too), or an empty space the same size (others, not heard yet)"""
     if kind in KIND_ICONS:
         return html.Img(src=KIND_ICONS[kind], className='kind-icon', alt=kind)
     return html.Span(className='kind-icon')
