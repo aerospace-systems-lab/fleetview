@@ -1,8 +1,11 @@
 __pycache__/
 .venv/
 logs/
-# Offline map tiles: big, and kept outside the repo (set FLEETVIEW_TILES)
-tiles/
+# Offline map tiles: big, and kept outside the repo (set FLEETVIEW_TILES). Only the small example set and the
+# folder's README are in it.
+tiles/*
+!tiles/README.md
+!tiles/Example_HoughEnd/
 assets/tiles/
 .vscode/
 # Map icons drawn by markers.py on first run
