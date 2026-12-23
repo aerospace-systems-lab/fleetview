@@ -8,7 +8,7 @@ tiles/*
 !tiles/Example_HoughEnd/
 assets/tiles/
 .vscode/
-# Map icons drawn by markers.py on first run
+# Map icons drawn by icons.py on first run (and the older ones it used to draw)
 assets/*NumberMarkers/
 assets/*arrow_rotated/
 assets/*arrow.png

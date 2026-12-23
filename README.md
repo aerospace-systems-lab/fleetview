@@ -4,7 +4,7 @@ By Kieran Wood <kieran.wood@manchester.ac.uk>, Aerospace Systems Lab, The Univer
 A live map of every ArduPilot vehicle on a MAVLink stream, in your web browser. It's the companion to [ArduFleet](https://github.com/aerospace-systems-lab/ardufleet): ArduFleet flies the fleet, FleetView shows it. FleetView doesn't need ArduFleet to be running. It is not an official ArduPilot project.
 
 ## Running it
-**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050 in your browser (`python fleetview.py` does the same, and prints the address). The first start also takes about 10 s to draw the map icons. Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
+**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050 in your browser (`python fleetview.py` does the same, and prints the address). Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
 
 **From any terminal**, with Python 3.10 or newer (tested on 3.14):
 
@@ -115,6 +115,23 @@ ArduFleet treats a mode change it didn't make as a pilot taking over. So pressin
 
 FleetView has no camera or gimbal controls. The old FlightBoard ones are in this repository's history, up to commit `cd5db92`.
 
+## The code
+`python fleetview.py` puts the parts together. Each file has one job:
+
+| File | What |
+|---|---|
+| `fleetview.py` | starts it all, prints the address, opens the browser |
+| `settings.py` | every `FLEETVIEW_*` setting, and `assets/defaults.json` |
+| `receiver.py` | the MAVLink connection (ArduFleet's roster) and the six commands |
+| `shared.py` | the one receiver and the fleet details, which the rest read |
+| `fleet_meta.py` | reads `fleet_meta.json` |
+| `tiles.py` | offline tile sets and the map layers that show them |
+| `icons.py` | map pins and arrows in each vehicle's colour, and the few icons drawn on first run |
+| `layout.py` | the page |
+| `board.py` | the FlightBoard's rows |
+| `buttons.py` | what the command buttons do |
+| `map_view.py` | the map's markers, goto point and centring |
+
 ## Planned
 * A settings file, including connection strings for streams that aren't combined by a router.
 * Telling quadplanes from planes with no request at all. A quadplane's heartbeat says FIXED_WING unless its `Q_MAV_TYPE` is set (for example 20, VTOL_QUADROTOR), and `EXTENDED_SYS_STATE`, whose VTOL state also tells, isn't streamed unless asked for. So FleetView asks: for that message, and for `Q_ENABLE`, once each and never waiting for the answer. On a stream that can't carry requests back, set `Q_MAV_TYPE` on the quadplanes (and in the simulator's quadplane parameters) so the heartbeat says VTOL; check first that your ground station copes with it.
@@ -127,4 +144,4 @@ Copyright (c) 2025-2026 Kieran Wood <kieran.wood@manchester.ac.uk> and The Unive
 
 Free for non-commercial use, such as research, teaching and personal projects, under the [PolyForm Noncommercial License 1.0.0](LICENSE). Companies need a separate commercial licence: ask the copyright holders.
 
-FleetView draws its own map icons (`markers.py`). It uses [Dash](https://dash.plotly.com/), [dash-leaflet](https://github.com/emilhe/dash-leaflet) and [pymavlink](https://github.com/ArduPilot/pymavlink), installed separately by pip. Online maps are © OpenStreetMap contributors.
+FleetView draws its own map icons (`icons.py`). It uses [Dash](https://dash.plotly.com/), [dash-leaflet](https://github.com/emilhe/dash-leaflet) and [pymavlink](https://github.com/ArduPilot/pymavlink), installed separately by pip. Online maps are © OpenStreetMap contributors.
