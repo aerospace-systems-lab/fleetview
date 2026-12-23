@@ -241,6 +241,76 @@
     font-size: 15px;
     white-space: nowrap;
 }
+.board-title-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+/* The (i) by the title, and the fleet details help it opens */
+.info-btn {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1.5px solid #2e7dd7;
+    background: #fff;
+    color: #2e7dd7;
+    font: italic bold 12px/15px Georgia, serif;
+    cursor: pointer;
+}
+.info-btn:hover {
+    background: #2e7dd7;
+    color: #fff;
+}
+.meta-help {
+    width: 0;                   /* as wide as the board, never wider: its text mustn't widen the board */
+    min-width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px 8px;
+    background: #f7faff;
+    border-bottom: 1px solid #b9cde8;
+    font-size: 12.5px;
+    line-height: 1.35;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+.meta-help-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+}
+.info-close {
+    border: none;
+    background: none;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    color: #555;
+}
+.meta-help p {
+    margin: 5px 0;
+}
+.meta-help-status {
+    color: #234;
+    font-style: italic;
+    overflow-wrap: anywhere;
+}
+.meta-help pre {
+    background: #fff;
+    border: 1px solid #ddd;
+    padding: 5px 7px;
+    font-size: 11.5px;
+    overflow-x: auto;
+    margin: 5px 0;
+}
+.meta-help ul {
+    margin: 4px 0;
+    padding-left: 16px;
+}
+.meta-help li {
+    margin-bottom: 3px;
+}
 .board-small-btn {
     font-size: 11px;
     padding: 1px 6px;

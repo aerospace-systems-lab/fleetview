@@ -60,7 +60,7 @@ FleetView uses MAVLink system ID 253. ArduFleet uses 254, so both can share one 
 FleetView keeps its own copy of [ArduFleet's roster](https://github.com/aerospace-systems-lab/ardufleet#using-the-roster-in-your-own-program), on its own connection, so with both running you have two independent views of the fleet. A vehicle appears on the board with its first message of any kind, marked `?` until its heartbeat says what it is; its position, battery and mode fill in as they arrive (shown as `-` until then). Its row turns amber after 3.5 s of silence and red after 9.5 s. At 10 s it's marked dormant: its row goes grey and moves to the bottom of the board, and its pin stays, faded, at its last position on the map, unless `FLEETVIEW_FORGET` is set. Everything heard is on the board, ground stations too (ArduFleet's 254, Mission Planner's 255); hide those in [`fleet_meta.json`](#fleet-details-optional). Commands and map targets only go to vehicles heard in the last 10 s.
 
 ### Fleet details (optional)
-A small JSON file, `fleet_meta.json` next to fleetview.py, can name vehicles, put them in groups, give them colours, say what type each should be, and hide IDs. Copy [`fleet_meta.example.json`](fleet_meta.example.json) to start; every part is optional, and your own `fleet_meta.json` is git-ignored.
+A small JSON file, `fleet_meta.json` next to fleetview.py, can name vehicles, put them in groups, give them colours, say what type each should be, and hide IDs. Copy [`fleet_meta.example.json`](fleet_meta.example.json) to start; every part is optional, and your own `fleet_meta.json` is git-ignored. The **(i)** by the FlightBoard title shows a short version of this, and which file is in use.
 
 ```json
 {

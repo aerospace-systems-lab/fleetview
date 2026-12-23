@@ -164,9 +164,79 @@ def board_sections(show_hidden):
     return sections, len(hidden)
 
 
+META_EXAMPLE = """{
+  "groups": {
+    "Copters": {"colour": "#2e7dd7"},
+    "Planes":  {"colour": "orange"}
+  },
+  "vehicles": {
+    "1": {"name": "Hex A",
+          "group": "Copters",
+          "type": "copter",
+          "notes": "Pilot: JS"},
+    "2": {"name": "Hex B",
+          "group": "Copters"},
+    "3": {"name": "Wing",
+          "group": "Planes",
+          "type": "plane"},
+    "10-19": {"group": "Planes"}
+  },
+  "hide": [254, 255]
+}"""
+
+
+def meta_help():
+    """The (i) panel: which file is in use, and how to write one"""
+    where = META.path
+    if META.loaded:
+        status = (f'In use: {where} (details for {len(META.vehicles)} IDs, {len(META.groups)} groups, '
+                  f'{len(META.hidden)} IDs hidden).')
+    elif os.path.exists(where):
+        status = f"{where} is there but couldn't be read: the console says why."
+    else:
+        status = f'No file in use. FleetView looks for {where}.'
+    item = lambda key, text: html.Li([html.Code(key), ' ' + text])
+    return [
+        html.P(status, className='meta-help-status'),
+        html.P(['Copy ', html.Code('fleet_meta.example.json'), ' to ', html.Code('fleet_meta.json'),
+                ' next to fleetview.py and edit it. Every part is optional. FleetView reads it again whenever it '
+                'changes, so you can edit it while FleetView runs.']),
+        html.Pre(META_EXAMPLE),
+        html.Ul([
+            item('vehicles', 'by system ID, or a range like "10-19" (an ID\'s own entry wins over a range). Each can '
+                             'have name, group, colour, type and notes.'),
+            item('groups', 'listed on the board in this order, with a line between them; a group\'s colour is '
+                           'used by its vehicles that have none of their own.'),
+            item('colour', 'the tab on the row and the pin and arrow on the map. A CSS colour name or #rrggbb.'),
+            item('type', 'copter, plane, vtol, rover, boat, sub, gcs or other. A vehicle that says it\'s something '
+                         'else gets a red edge and a !'),
+            item('notes', 'shown when the mouse is over the SYSID line of its row.'),
+            item('hide', 'IDs or ranges kept off the board and map, and out of the ALL buttons, until Show hidden '
+                         'is pressed.'),
+        ]),
+        html.P(['Keys starting with ', html.Code('_'), ' are ignored, for your own notes. ',
+                html.Code('FLEETVIEW_META'), ' names a different file. More in the README.']),
+    ]
+
+
 # -----------------------------
 # Callbacks
 # -----------------------------
+@callback(
+    Output('meta-help-body', 'children'),
+    Output('meta-help', 'hidden'),
+    Input('meta-help-btn', 'n_clicks'),
+    Input('meta-help-close', 'n_clicks'),
+    State('meta-help', 'hidden'),
+    prevent_initial_call=True
+)
+def show_meta_help(n_open, n_close, hidden):
+    """The (i) by the title opens and closes it; its x closes it. Built when opened, so it says what's in use now."""
+    if dash.ctx.triggered_id == 'meta-help-close' or not hidden:
+        return dash.no_update, True
+    return meta_help(), False
+
+
 @callback(
     Output('show-hidden', 'data'),
     Input('show-hidden-btn', 'n_clicks'),

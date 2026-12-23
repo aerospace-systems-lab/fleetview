@@ -232,9 +232,19 @@ def page():
             html.Div(
                 [
                     html.Div([
-                        html.Span('FlightBoard', className='board-title'),
+                        html.Span([
+                            html.Span('FlightBoard', className='board-title'),
+                            html.Button('i', id='meta-help-btn', n_clicks=0, className='info-btn',
+                                        title='Naming, grouping, colouring and hiding vehicles (fleet_meta.json)'),
+                        ], className='board-title-group'),
                         html.Button('Show hidden', id='show-hidden-btn', n_clicks=0, className='board-small-btn'),
                     ], className='board-head'),
+                    html.Div([                          # opened by the (i): board.py, show_meta_help
+                        html.Div([html.B('Fleet details'),
+                                  html.Button('×', id='meta-help-close', n_clicks=0, className='info-close',
+                                              title='Close')], className='meta-help-head'),
+                        html.Div(id='meta-help-body'),
+                    ], id='meta-help', className='meta-help', hidden=True),
                     html.Button("⯈⯈⯈", id="toggle-agents", className="toggle-btn", title='More or fewer columns'),
                     html.Div(id='agent-container', children=[])    # one row per vehicle, rebuilt twice a second
                 ],
