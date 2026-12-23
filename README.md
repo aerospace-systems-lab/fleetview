@@ -130,7 +130,7 @@ FleetView has no camera or gimbal controls. The old FlightBoard ones are in this
 | `layout.py` | the page |
 | `board.py`, `assets/board.js` | the FlightBoard: rows are sent when the board changes shape, and twice a second only the values, which `board.js` writes into the rows |
 | `buttons.py` | what the command buttons do |
-| `map_view.py` | the map's markers, goto point and centring |
+| `map_view.py`, `assets/map.js` | the map's markers, goto point and centring; `map.js` turns each heading arrow in the frame it moves |
 
 ## Planned
 * A settings file, including connection strings for streams that aren't combined by a router.

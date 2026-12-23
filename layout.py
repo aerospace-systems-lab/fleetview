@@ -256,6 +256,7 @@ def page():
         dcc.Store(id='board-shape'),                # which board this page has (board.py)
         dcc.Store(id='board-values'),               # the board's values, written into its rows by board.js
         dcc.Store(id='board-applied'),              # board.js's (unused) output
+        dcc.Store(id='map-data'),                   # the map's markers and headings, for map.js
         dcc.Store(id='goto-point'),                 # [lat, lon] of the last double-click
         dcc.Store(id='auto-centred', data=False),   # the once-off "centre on first vehicle" has happened
         dcc.Store(id='show-hidden', data=False),    # show the IDs fleet_meta.json hides

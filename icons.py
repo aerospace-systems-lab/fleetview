@@ -99,8 +99,8 @@ def _png(kind, colour, n):
     rgb = tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4))
     if kind == 'pin':
         im = pin(n, rgb)
-    else:   # the arrow a little lighter than the pin, turned clockwise like a compass heading
-        im = _arrow(tuple(round(c + (255 - c) * 0.35) for c in rgb)).rotate(-n, resample=Image.BICUBIC)
+    else:   # the arrow a little lighter than the pin, pointing north (n is 0): the browser turns it
+        im = _arrow(tuple(round(c + (255 - c) * 0.35) for c in rgb))
     out = io.BytesIO()
     im.save(out, 'PNG')
     return out.getvalue()
@@ -108,18 +108,22 @@ def _png(kind, colour, n):
 
 @functools.lru_cache(maxsize=64)
 def _arrow(rgb):
-    return arrow(rgb)
+    """Pointing north from the middle of the image: its base is the image centre, the point that sits on the
+    vehicle and that the browser turns it about"""
+    a = arrow(rgb)                              # the arrow, the whole height of its square
+    im = Image.new('RGBA', (2 * a.width, 2 * a.height), (0, 0, 0, 0))
+    im.paste(a, (a.width // 2, 0))              # its base at the centre
+    return im
 
 
 def serve_icon(kind, colour, n):
-    if (kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not 0 <= n <= 359
-            or (kind == 'arrow' and n % ARROW_STEP)):
+    if kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not (n == 0 if kind == 'arrow' else 0 <= n <= 255):
         return 'No such icon', 404
     return Response(_png(kind, colour, n), mimetype='image/png', headers={'Cache-Control': 'max-age=86400'})
 
 
 def add_routes(server):
-    """/icon/pin/<rrggbb>/<sysid>.png and /icon/arrow/<rrggbb>/<heading>.png on the page's web server"""
+    """/icon/pin/<rrggbb>/<sysid>.png and /icon/arrow/<rrggbb>/0.png on the page's web server"""
     server.add_url_rule('/icon/<kind>/<colour>/<int:n>.png', 'serve_icon', serve_icon)
 
 
@@ -127,13 +131,10 @@ def pin_url(colour, sysid):
     return f"/icon/pin/{colour.lstrip('#')}/{sysid}.png"
 
 
-ARROW_STEP = 5       # degrees. Each new heading is a new image to draw (about 4 ms) and fetch, so not every degree.
+ARROW_SIZE = 240     # pixels on the map, the arrow's base at the centre
 
 
-def arrow_heading(heading):
-    """The heading the arrow is drawn at: to the nearest ARROW_STEP degrees"""
-    return int(round((heading or 0) / ARROW_STEP) * ARROW_STEP) % 360
-
-
-def arrow_url(colour, heading):
-    return f"/icon/arrow/{colour.lstrip('#')}/{arrow_heading(heading)}.png"
+def arrow_url(colour):
+    """One arrow per colour, pointing north: the browser turns it to the heading (assets/map.js), so turning
+    needs no new picture. ?v=3: browsers may hold older arrows under the plain address."""
+    return f"/icon/arrow/{colour.lstrip('#')}/0.png?v=3"

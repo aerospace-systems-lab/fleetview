@@ -283,3 +283,15 @@
 .agent-row.hidden .kind-icon {
     opacity: 0.5;
 }
+
+/* Map heading arrows: the marker itself is plain, the picture inside is turned about its centre (map.js) */
+.hdg-icon {
+    background: none;
+    border: none;
+}
+.hdg-arrow {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transform-origin: 50% 50%;
+}

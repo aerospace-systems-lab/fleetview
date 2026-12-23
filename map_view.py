@@ -5,14 +5,12 @@
 The map: each vehicle's pin and heading arrow in its colour, goto targets, the goto point picked by double-click
 or typed in, centring, and the Map button that picks the offline tile set
 """
-import math
-
 import dash
 import dash_leaflet as dl
-from dash import Input, Output, State, callback
+from dash import ClientsideFunction, Input, Output, State, callback, clientside_callback
 
 from board import _shown
-from icons import arrow_heading, arrow_url, pin_url
+from icons import ARROW_SIZE, arrow_url, pin_url
 from receiver import FLYING
 from shared import META, receiver
 from tiles import MAPS, map_label, offline_layer
@@ -85,12 +83,14 @@ def centre_on_first_vehicle(n, on, done):
 # Vehicles and goto targets on the map
 # -----------------------------
 @callback(
-    Output('map-markers', 'children'),
+    Output('map-data', 'data'),
     Input('interval-map', 'n_intervals'),
     State('show-hidden', 'data'),
 )
 def update_map_markers(n, show_hidden):
-    markers = []
+    """Each vehicle's pin and arrow (in a fixed order, each with its own id, so a marker is moved rather than
+    made again), then the goto targets. And the headings, which map.js turns the arrows to as they move."""
+    markers, targets, headings = [], [], {}
     for sysid in shown_on_map(show_hidden):
         c = receiver.roster.get(sysid)
         if c is None or c.lat is None:
@@ -104,6 +104,7 @@ def update_map_markers(n, show_hidden):
         opacity = 0.45 if dormant else 1.0
         markers.append(
             dl.Marker(
+                id=f'pin-{sysid}',
                 position=[lat, lon],
                 children=dl.Tooltip(f"SYSID: {sysid}{' ' + name if name else ''} {c.kind or '?'}"
                                     f"{' (dormant)' if dormant else ''}, Alt: {_shown(_alt, '.1f')}"),
@@ -117,18 +118,23 @@ def update_map_markers(n, show_hidden):
             )
         )
 
-        # Arrow pointing along its heading, a lighter shade of its colour
-        size = 120
-        anchor_x, anchor_y = compute_arrow_anchor((size, size), arrow_heading(heading))   # as it's drawn
+        # Arrow along its heading, a lighter shade of its colour. The marker's picture never changes (an arrow
+        # pointing north, its base at the centre): map.js turns it to the heading, which comes with the
+        # positions, so it turns as it moves with nothing to load. It ignores the mouse, so a double-click near
+        # a vehicle still reaches the map.
+        headings[sysid] = round(heading, 1)
         markers.append(
-            dl.Marker(
+            dl.DivMarker(
+                id=f'arrow-{sysid}',
                 position=[lat, lon],
-                icon={
-                    "iconUrl": arrow_url(colour, heading),
-                    "iconSize": [size, size],
-                    "iconAnchor": [anchor_x, anchor_y]
+                iconOptions={
+                    'html': f'<img id="hdg-{sysid}" class="hdg-arrow" src="{arrow_url(colour)}" alt="">',
+                    'className': 'hdg-icon',
+                    'iconSize': [ARROW_SIZE, ARROW_SIZE],
+                    'iconAnchor': [ARROW_SIZE / 2, ARROW_SIZE / 2],
                 },
                 opacity=opacity,
+                interactive=False,
                 zIndexOffset=999  # below drone marker
             )
         )
@@ -138,8 +144,9 @@ def update_map_markers(n, show_hidden):
             target = receiver.targets.get(sysid)
         if target and c.mode == 'GUIDED':
             t_lat, t_lon, t_alt = target
-            markers.append(
+            targets.append(
                 dl.Marker(
+                    id=f'target-{sysid}',
                     position=[t_lat, t_lon],
                     children=dl.Tooltip(f"SYSID {sysid} goto" + (f", Alt {t_alt:g}" if c.kind in FLYING else '')),
                     icon={"iconUrl": f"/assets/redNumberMarkers/number_{sysid}.png",
@@ -147,38 +154,16 @@ def update_map_markers(n, show_hidden):
                     zIndexOffset=500
                 )
             )
-    return markers
+    return {'markers': markers + targets, 'headings': headings}
 
 
-def compute_arrow_anchor(image_size_px, rotation_deg):
-    """
-    Compute the anchor for a rotated arrow image so the base of the arrow
-    stays at the marker position.
-
-    :param image_size_px: tuple (width, height) of the image in pixels
-    :param rotation_deg: rotation angle in degrees, clockwise
-    :return: [anchor_x, anchor_y] in pixels (top-left origin)
-    """
-    w, h = image_size_px
-    cx, cy = w / 2, h / 2  # image center
-
-    # Original base position: bottom-center
-    base_x, base_y = cx, h
-
-    # Translate base to origin
-    rel_x, rel_y = base_x - cx, base_y - cy     #first is always 0
-
-    # Rotate clockwise
-    theta = math.radians(-rotation_deg)
-    new_y = rel_y * math.cos(theta)
-    new_x = rel_y * math.sin(theta)
-
-    # Translate back to image coordinates
-    new_base_x = cx + new_x
-    new_base_y = cy + new_y
-
-    return [round(new_base_x, 1), round(new_base_y, 1)]
-
+# The markers go to the map through the browser (assets/map.js), which keeps the headings and turns each
+# arrow in the same frame that Leaflet moves it
+clientside_callback(
+    ClientsideFunction(namespace='fleetview', function_name='markers'),
+    Output('map-markers', 'children'),
+    Input('map-data', 'data'),
+)
 
 
 @callback(
