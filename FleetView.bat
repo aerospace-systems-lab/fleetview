@@ -35,6 +35,5 @@ set FLEETVIEW_TILES=%TILES%
 set FLEETVIEW_FORGET=%FORGET%
 set FLEETVIEW_STATUS=%STATUS%
 set FLEETVIEW_EVENTS=%EVENTS%
-start "" http://127.0.0.1:8050
 ".venv\Scripts\python.exe" fleetview.py
 pause

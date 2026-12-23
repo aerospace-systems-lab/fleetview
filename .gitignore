@@ -11,3 +11,6 @@ assets/*arrow_rotated/
 assets/*arrow.png
 assets/cross.png
 assets/favicon.ico
+
+# Your own fleet details (fleet_meta.example.json is the example)
+fleet_meta.json

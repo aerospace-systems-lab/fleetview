@@ -3,13 +3,18 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0. See LICENSE.
 """FleetView: a live map of every vehicle on a MAVLink stream. Run: python fleetview.py"""
 import base64
+import functools
+import io
 import json
 import logging
 import math
 import os
+import re
+import socket
 import sys
 import threading
 import time
+import webbrowser
 
 # Who's out there comes from ArduFleet's roster (ardufleet/roster.py, which stands alone). FleetView runs its
 # own copy on its own connection. FLEETVIEW_ARDUFLEET can point at another ArduFleet folder (for development).
@@ -112,10 +117,10 @@ class MAVLinkReceiver:
 
     # --- who's there ---------------------------------------------------------------------------
     def on_display(self, live=False):
-        """System IDs for the board and map: vehicles, and anything not identified yet (not ground
-        stations or routers). live=True leaves out the dormant."""
+        """System IDs for the board and map: everything heard, ground stations too (hide those in
+        fleet_meta.json). live=True leaves out the dormant."""
         return [c.sysid for c in self.roster.contacts()
-                if (c.is_vehicle or not c.identified) and not (live and self.roster.state_of(c.sysid) == 'dormant')]
+                if not (live and self.roster.state_of(c.sysid) == 'dormant')]
 
     def commandable(self):
         """Vehicles that can be sent a command: identified, and heard in the last few seconds"""
@@ -473,6 +478,9 @@ STATUS = os.environ.get('FLEETVIEW_STATUS', '10').strip() or '0'
 # The roster's events file: who joined, went quiet or was forgotten. Empty: a new one in logs/ each run.
 # 'off': none. Anything else: the file to add to.
 EVENTS = os.environ.get('FLEETVIEW_EVENTS', '').strip()
+# Optional names, groups, colours, expected types and hidden IDs, by system ID (see fleet_meta.example.json)
+import fleet_meta                                                           # noqa: E402
+META = fleet_meta.FleetMeta(os.environ.get('FLEETVIEW_META', '').strip() or os.path.join(HERE, 'fleet_meta.json'))
 if EVENTS.lower() == 'off':
     EVENTS = None
 elif not EVENTS:
@@ -616,6 +624,39 @@ def serve_tiles(name, path):
         return send_from_directory(TILE_SETS[name]['path'], path)
     except NotFound:
         return Response(BLANK_TILE, mimetype='image/png')
+
+
+# Map pins and heading arrows in each vehicle's colour, drawn when first asked for
+@functools.lru_cache(maxsize=4096)
+def _png(kind, colour, n):
+    rgb = tuple(int(colour[i:i + 2], 16) for i in (0, 2, 4))
+    if kind == 'pin':
+        im = markers.pin(n, rgb)
+    else:   # the arrow a little lighter than the pin, turned clockwise like a compass heading
+        im = _arrow(tuple(round(c + (255 - c) * 0.35) for c in rgb)).rotate(-n, resample=markers.Image.BICUBIC)
+    out = io.BytesIO()
+    im.save(out, 'PNG')
+    return out.getvalue()
+
+
+@functools.lru_cache(maxsize=64)
+def _arrow(rgb):
+    return markers.arrow(rgb)
+
+
+@server.route("/icon/<kind>/<colour>/<int:n>.png")
+def serve_icon(kind, colour, n):
+    if kind not in ('pin', 'arrow') or not re.fullmatch(r'[0-9a-f]{6}', colour) or not 0 <= n <= 359:
+        return 'No such icon', 404
+    return Response(_png(kind, colour, n), mimetype='image/png', headers={'Cache-Control': 'max-age=86400'})
+
+
+def pin_url(colour, sysid):
+    return f"/icon/pin/{colour.lstrip('#')}/{sysid}.png"
+
+
+def arrow_url(colour, heading):
+    return f"/icon/arrow/{colour.lstrip('#')}/{int(round(heading or 0)) % 360}.png"
 
 
 #To use SAS, tiles must be downloaded before an export to get all levels wanted when using the OSM export?
@@ -767,7 +808,11 @@ app.layout = html.Div([
         # AGENTS BAR overlay
         html.Div(
             [
-                html.Button("⯈", id="toggle-agents", className="toggle-btn"),
+                html.Div([
+                    html.Span('FlightBoard', className='board-title'),
+                    html.Button('Show hidden', id='show-hidden-btn', n_clicks=0, className='board-small-btn'),
+                ], className='board-head'),
+                html.Button("⯈⯈⯈", id="toggle-agents", className="toggle-btn", title='More or fewer columns'),
                 html.Div(id='agent-container', children=[])    # one row per vehicle, rebuilt twice a second
             ],
             id='agents-bar',
@@ -786,6 +831,7 @@ app.layout = html.Div([
     dcc.Interval(id='interval-map', interval=250, n_intervals=0),     # map markers
     dcc.Store(id='goto-point'),                 # [lat, lon] of the last double-click
     dcc.Store(id='auto-centred', data=False),   # the once-off "centre on first vehicle" has happened
+    dcc.Store(id='show-hidden', data=False),    # show the IDs fleet_meta.json hides
 ], style={'height': '100vh', 'display': 'flex', 'flexDirection': 'column', 'boxSizing': 'border-box',
           'padding': '0 8px 8px 8px'})
 
@@ -827,6 +873,18 @@ def kind_label(c):
     return 'vtol'
 
 
+# Vehicle type symbols (assets/ardupilot_vehicle_icons/mono: drawn in the text's colour), by roster kind
+KIND_ICONS = {k: f'/assets/ardupilot_vehicle_icons/mono/{k}.svg' for k in ('copter', 'plane', 'vtol', 'rover', 'boat', 'sub')
+              if os.path.exists(os.path.join(HERE, 'assets', 'ardupilot_vehicle_icons', 'mono', f'{k}.svg'))}
+
+
+def kind_icon(kind):
+    """The type's symbol, or an empty space the same size (ground stations, others, not heard yet)"""
+    if kind in KIND_ICONS:
+        return html.Img(src=KIND_ICONS[kind], className='kind-icon', alt=kind)
+    return html.Span(className='kind-icon')
+
+
 def _shown(value, fmt, missing='-'):
     return missing if value is None else format(value, fmt)
 
@@ -839,23 +897,39 @@ def command_button(sysid, action, kind):
 
 
 def create_agent_bar(sysid, last_hb, gps, batt, msgs, armed, airborne, mode, rtlactive, ack=None,
-                     kind=None, state=None, label=None):
+                     kind=None, state=None, label=None, colour=None, name=None, hidden=False, wrong=None, notes=None):
     """
     One vehicle's row: four columns (name, status, position, commands), each with a class. The widths, and
     which columns show when the side bar is collapsed, are in assets/agents_bar.css, by screen size.
-    Values not heard yet are None (gps is lat, lon, alt).
+    Values not heard yet are None (gps is lat, lon, alt). colour is the tab down its left edge (the same as
+    its map pin), name and notes its name and notes from fleet_meta.json (the notes only in the tooltip of its
+    SYSID, so they don't pop up as the mouse crosses the board), wrong a line saying it isn't the type the
+    file expects.
     """
-    hb_text = ('never' if last_hb == float('inf') else f'{last_hb:.1f}s') + (' dormant' if state == 'dormant' else '')
-    title = f"SYSID {sysid} {label or kind or '?'}"
+    dormant = state == 'dormant'
+    hb = 'never' if last_hb == float('inf') else f'{last_hb:.1f}s'
+    title = f"{'! ' if wrong else ''}SYSID {sysid} {label or kind or '?'}"
+    tooltip = '\n'.join(t for t in (f"SYSID {sysid} {name or ''} {label or kind or '?'}".replace('  ', ' '), wrong,
+                                    'dormant: not heard for a while' if dormant else None,
+                                    'hidden in fleet_meta.json' if hidden else None, notes) if t)
+    if name:        # four lines either way: the name takes the second, heartbeat and rate share the third
+        middle = [html.Div(name, title=name, className='line line-name'),
+                  html.Div(f"HB: {hb} {msgs:.1f}/s", className='line line-hb')]
+    else:
+        middle = [html.Div(f"HB: {hb}" + (' dormant' if dormant else ''), className='line line-hb'),
+                  html.Div(f"Msgs/s: {msgs:.1f}", className='line line-rate')]
+    classes = 'agent-row' + (' dormant' if dormant else '') + (' hidden' if hidden else '') + (' wrong' if wrong else '')
+    style = {'backgroundColor': '#e4e4e4' if dormant or hidden else hb_color(last_hb)}
+    if colour:
+        style['borderLeft'] = f'8px solid {colour}'
     return html.Div(
         id=f"agent-bar-{sysid}",
-        className='agent-row',
-        style={'backgroundColor': hb_color(last_hb)},
+        className=classes,
+        style=style,
         children=[
             html.Div([
-                html.Div(title, title=title, className='line name-title'),
-                html.Div(f"HB: {hb_text}", className='line line-hb'),
-                html.Div(f"Msgs/s: {msgs:.1f}", className='line line-rate'),
+                html.Div([kind_icon(kind), title], title=tooltip, className='line name-title'),
+                *middle,
                 html.Div(f"Mode: {mode or '?'}", className='line'),
             ], className='agent-col col-name'),
             html.Div([
@@ -955,7 +1029,7 @@ def vehicle_button(n_clicks, takeoff_alt, goto_point, goto_alt):
 # -----------------------------
 def fleet_view():
     """A viewport showing every vehicle with a position, or None if none has one"""
-    placed = [receiver.roster.get(sysid) for sysid in receiver.on_display()]
+    placed = [receiver.roster.get(sysid) for sysid in shown_on_map(False)]
     lats = [c.lat for c in placed if c is not None and c.lat is not None]
     lons = [c.lon for c in placed if c is not None and c.lat is not None]
     if not lats:
@@ -1014,33 +1088,82 @@ def centre_on_first_vehicle(n, on, done):
 # Callbacks: the board
 # -----------------------------
 @app.callback(
-    Output('agent-container', 'children'),
-    Input('interval-agents', 'n_intervals')
+    Output('show-hidden', 'data'),
+    Input('show-hidden-btn', 'n_clicks'),
+    prevent_initial_call=True
 )
-def update_dashboard(n):
-    bars = []
+def toggle_hidden(n):
+    return bool(n and n % 2 == 1)
+
+
+def board_sections(show_hidden):
+    """The board's vehicles, as lists of system IDs: one per group in fleet_meta.json (in its order), then those
+    in none, then the dormant, then the hidden if they're shown. Empty lists left out. Also the number hidden."""
+    META.refresh()
+    named = {g: [] for g in META.groups}
+    rest, dormant, hidden = [], [], []
     for sysid in receiver.on_display():         # ascending SYSID order
-        c = receiver.roster.get(sysid)
-        if c is None:
-            continue
-        with receiver.lock:
-            ack = receiver.last_ack.get(sysid)
-        bars.append(create_agent_bar(
-            sysid=sysid,
-            last_hb=c.age('heartbeat'),
-            gps=(c.lat, c.lon, c.alt if c.alt is not None else c.alt_msl),
-            batt=c.battery,
-            msgs=c.rate,
-            armed=bool(c.armed),
-            airborne=c.airborne,
-            mode=c.mode,
-            rtlactive=c.mode in RETURNING,
-            ack=ack,
-            kind=c.kind,
-            label=kind_label(c),
-            state=receiver.roster.state_of(sysid),
-        ))
-    return bars
+        if META.is_hidden(sysid):
+            hidden.append(sysid)
+        elif receiver.roster.state_of(sysid) == 'dormant':
+            dormant.append(sysid)
+        else:
+            named.get(META.group(sysid), rest).append(sysid)
+    sections = [ids for ids in (*named.values(), rest, dormant, hidden if show_hidden else []) if ids]
+    return sections, len(hidden)
+
+
+def shown_on_map(show_hidden):
+    return [sysid for sysid in receiver.on_display() if show_hidden or not META.is_hidden(sysid)]
+
+
+@app.callback(
+    Output('agent-container', 'children'),
+    Output('show-hidden-btn', 'children'),
+    Output('show-hidden-btn', 'title'),
+    Input('interval-agents', 'n_intervals'),
+    Input('show-hidden', 'data'),
+)
+def update_dashboard(n, show_hidden):
+    sections, n_hidden = board_sections(show_hidden)
+    bars = []
+    for i, ids in enumerate(sections):
+        if i:
+            bars.append(html.Div(className='group-gap'))     # a thicker line between groups
+        bars += [bar for bar in (vehicle_bar(sysid) for sysid in ids) if bar is not None]
+    button = f"{'Hide' if show_hidden else 'Show'} hidden ({n_hidden})"
+    tip = (f'IDs hidden in {META.path}: {", ".join(map(str, sorted(META.hidden))) or "none"}' if META.loaded else
+           f'Nothing is hidden: list IDs under "hide" in {META.path} (see fleet_meta.example.json)')
+    return bars, button, tip
+
+
+def vehicle_bar(sysid):
+    c = receiver.roster.get(sysid)
+    if c is None:
+        return None
+    with receiver.lock:
+        ack = receiver.last_ack.get(sysid)
+    v = c.is_vehicle            # a ground station or the like: no mode or status lights (grey)
+    return create_agent_bar(
+        sysid=sysid,
+        last_hb=c.age('heartbeat'),
+        gps=(c.lat, c.lon, c.alt if c.alt is not None else c.alt_msl),
+        batt=c.battery,
+        msgs=c.rate,
+        armed=bool(c.armed) if v else None,
+        airborne=c.airborne if v else None,
+        mode=c.mode if v else '-',
+        rtlactive=c.mode in RETURNING if v else None,
+        ack=ack,
+        kind=c.kind,
+        label=kind_label(c),
+        state=receiver.roster.state_of(sysid),
+        colour=META.colour(sysid),
+        name=META.name(sysid),
+        notes=META.notes(sysid),
+        hidden=META.is_hidden(sysid),
+        wrong=META.wrong_type(sysid, c.kind),
+    )
 
 @app.callback(
     Output("agents-bar", "className"),
@@ -1049,8 +1172,8 @@ def update_dashboard(n):
 )
 def toggle_agents_bar(n):
     if n and n % 2 == 1:
-        return "expanded", "⯇"
-    return "collapsed", "⯈"
+        return "expanded", "⯇⯇⯇"
+    return "collapsed", "⯈⯈⯈"
 
 
 # -----------------------------
@@ -1058,42 +1181,49 @@ def toggle_agents_bar(n):
 # -----------------------------
 @app.callback(
     Output('map-markers', 'children'),
-    Input('interval-map', 'n_intervals')
+    Input('interval-map', 'n_intervals'),
+    State('show-hidden', 'data'),
 )
-def update_map_markers(n):
+def update_map_markers(n, show_hidden):
     markers = []
-    for sysid in receiver.on_display():
+    for sysid in shown_on_map(show_hidden):
         c = receiver.roster.get(sysid)
         if c is None or c.lat is None:
             continue
         lat, lon = c.lat, c.lon
         _alt = c.alt if c.alt is not None else c.alt_msl
         heading = c.heading or 0
-        dormant = ' (dormant)' if receiver.roster.state_of(sysid) == 'dormant' else ''
+        dormant = receiver.roster.state_of(sysid) == 'dormant'
+        colour = META.colour(sysid)             # the same as the tab on its bar
+        name = META.name(sysid)
+        opacity = 0.45 if dormant else 1.0
         markers.append(
             dl.Marker(
                 position=[lat, lon],
-                children=dl.Tooltip(f"SYSID: {sysid} {c.kind or '?'}{dormant}, Alt: {_shown(_alt, '.1f')}"),
+                children=dl.Tooltip(f"SYSID: {sysid}{' ' + name if name else ''} {c.kind or '?'}"
+                                    f"{' (dormant)' if dormant else ''}, Alt: {_shown(_alt, '.1f')}"),
                 icon={
-                    "iconUrl": f"/assets/blueNumberMarkers/number_{sysid}.png",
+                    "iconUrl": pin_url(colour, sysid),
                     "iconSize": [48, 48],
                     "iconAnchor": [24, 48],
                 },
+                opacity=opacity,
                 zIndexOffset=1000
             )
         )
 
-        # Arrow icon pointing toward current heading (blue)
+        # Arrow pointing along its heading, a lighter shade of its colour
         size = 120
         anchor_x, anchor_y = compute_arrow_anchor((size, size), heading)
         markers.append(
             dl.Marker(
                 position=[lat, lon],
                 icon={
-                    "iconUrl": get_blue_arrow_icon_url(heading),
+                    "iconUrl": arrow_url(colour, heading),
                     "iconSize": [size, size],
                     "iconAnchor": [anchor_x, anchor_y]
                 },
+                opacity=opacity,
                 zIndexOffset=999  # below drone marker
             )
         )
@@ -1144,12 +1274,6 @@ def compute_arrow_anchor(image_size_px, rotation_deg):
 
     return [round(new_base_x, 1), round(new_base_y, 1)]
 
-def get_blue_arrow_icon_url(heading_deg: float) -> str:
-    """
-    Pick the closest pre-rotated arrow image based on heading (0-359 deg).
-    """
-    angle = int(round(heading_deg)) % 360  # ensure 0-359
-    return f"/assets/bluearrow_rotated/bluearrow_{angle:03d}.png"
 
 
 @app.callback(
@@ -1248,20 +1372,23 @@ def handle_all_buttons(n_arm, n_takeoff, n_hold, n_land, n_rtl, takeoff_alt):
 
 def send_command_all(action, takeoff_alt=None):
     """One command to every vehicle that has it. Returns a line for the page."""
-    sent, skipped = [], []
+    sent, skipped, hidden = [], [], []
     for sysid in receiver.commandable():
         c = receiver.roster.get(sysid)
         if c is None:
             continue
-        if action in ACTIONS.get(c.kind, ()):
+        if META.is_hidden(sysid):           # not on the board, so not in ALL
+            hidden.append(f'{c.kind} {sysid}')
+        elif action in ACTIONS.get(c.kind, ()):
             receiver.command(sysid, action, takeoff_alt=takeoff_alt)
             sent.append(f'{c.kind} {sysid}')
         else:
             skipped.append(f'{c.kind} {sysid}')
-    if not sent and not skipped:
+    if not sent and not skipped and not hidden:
         return f'{action.upper()} ALL: no vehicles heard in the last few seconds'
     return (f"{action.upper()} ALL sent to {', '.join(sent) or 'none'}"
-            + (f" (not for {', '.join(skipped)})" if skipped else ''))
+            + (f" (not for {', '.join(skipped)})" if skipped else '')
+            + (f" (hidden, not sent: {', '.join(hidden)})" if hidden else ''))
 
 
 werkzeug_logger = logging.getLogger('werkzeug')
@@ -1274,6 +1401,39 @@ dash_logger.setLevel(logging.ERROR)
 # -----------------------------
 # Run server
 # -----------------------------
+def open_browser(url, wait_s=30):
+    """Once the page answers, open it in the default browser"""
+    host, port = url.split('//')[1].rstrip('/').split(':')
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        try:
+            socket.create_connection((host, int(port)), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.3)
+    try:
+        if not webbrowser.open(url):
+            print(f'Could not open a browser: open {url} yourself', flush=True)
+    except Exception as e:                  # no browser on this machine, or none it can start
+        print(f'Could not open a browser ({e}): open {url} yourself', flush=True)
+
+
 if __name__ == "__main__":
     # Only this computer by default. FLEETVIEW_HOST=0.0.0.0 shows it to the network (no password).
-    app.run(debug=False, host=os.environ.get('FLEETVIEW_HOST', '127.0.0.1'), port=8050)
+    HOST = os.environ.get('FLEETVIEW_HOST', '127.0.0.1')
+    PORT = 8050
+    url = f'http://127.0.0.1:{PORT}/'
+    print(f'\nFleetView is at {url}', flush=True)
+    if HOST == '0.0.0.0':
+        try:
+            mine = sorted({a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith('127.')})
+        except OSError:
+            mine = []
+        for a in mine:
+            print(f'  and, from other computers on the network, http://{a}:{PORT}/', flush=True)
+    # FLEETVIEW_BROWSER=off: only print the address
+    if os.environ.get('FLEETVIEW_BROWSER', '').strip().lower() not in ('off', '0', 'no'):
+        print('Opening it in your browser.', flush=True)
+        threading.Thread(target=open_browser, args=(url,), daemon=True).start()
+    print(flush=True)
+    app.run(debug=False, host=HOST, port=PORT)

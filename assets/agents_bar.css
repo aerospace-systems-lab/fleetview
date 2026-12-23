@@ -26,13 +26,17 @@
     z-index: 1000;
 }
 
-/* Toggle button */
+/* Expand / collapse button: three arrows, so it reads as something to press */
 .toggle-btn {
-    height: 60px;
+    height: 40px;
+    flex: 0 0 auto;
     border: none;
     cursor: pointer;
     background: #ddd;
     width: 100%;
+    font-size: 16px;
+    letter-spacing: -1px;
+    color: #333;
 }
 
 /* Scrollable list of vehicles */
@@ -139,4 +143,69 @@
         padding-left: 2px;
         height: 64px;               /* buttons big enough for a finger */
     }
+}
+
+/* The board's heading, above the expand button, with Show hidden beside it */
+.board-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    background: #ececec;
+    border-bottom: 1px solid #ccc;
+}
+.board-title {
+    font-weight: 600;
+    font-size: 15px;
+    white-space: nowrap;
+}
+.board-small-btn {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid #bbb;
+    background: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+/* Between groups (fleet_meta.json), and before the dormant and the hidden */
+.group-gap {
+    height: 3px;
+    background: #8a8a8a;
+    border-radius: 2px;
+    margin: 8px 2px;
+}
+
+/* Dormant and hidden rows are grey; a vehicle that isn't the type fleet_meta.json expects has a red edge */
+.agent-row.dormant,
+.agent-row.hidden {
+    color: #6f6f6f;
+}
+.agent-row.hidden {
+    border-style: dashed;
+    border-color: #999;
+}
+.agent-row.wrong {
+    box-shadow: 0 0 0 2px #d32f2f;
+}
+.agent-row.wrong .name-title {
+    color: #c62828;
+}
+.col-name .line-name {
+    font-style: italic;
+}
+
+/* The vehicle type's symbol, before its name */
+.kind-icon {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    margin-right: 5px;
+    vertical-align: -3px;
+}
+.agent-row.dormant .kind-icon,
+.agent-row.hidden .kind-icon {
+    opacity: 0.5;
 }

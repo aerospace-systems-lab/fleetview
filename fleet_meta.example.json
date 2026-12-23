@@ -1,0 +1,17 @@
+{
+  "_about": "Copy to fleet_meta.json (next to fleetview.py) and edit; that file is git-ignored. Every part is optional. Keys starting with _ are notes. FleetView reads the file again whenever it changes.",
+
+  "groups": {
+    "Copters": {"colour": "#2e7dd7"},
+    "Planes":  {"colour": "orange"}
+  },
+
+  "vehicles": {
+    "1": {"name": "Hex A", "group": "Copters", "type": "copter", "notes": "Pilot: JS. 433 MHz radio"},
+    "2": {"name": "Hex B", "group": "Copters", "type": "copter", "colour": "#7b3fbf"},
+    "3": {"name": "Wing",  "group": "Planes",  "type": "plane"}
+  },
+
+  "_hide": "Left off the board and map unless Show hidden is pressed: here ArduFleet (254) and Mission Planner (255)",
+  "hide": [254, 255]
+}

@@ -4,7 +4,7 @@ By Kieran Wood <kieran.wood@manchester.ac.uk>, Aerospace Systems Lab, The Univer
 A live map of every ArduPilot vehicle on a MAVLink stream, in your web browser. It's the companion to [ArduFleet](https://github.com/aerospace-systems-lab/ardufleet): ArduFleet flies the fleet, FleetView shows it. FleetView doesn't need ArduFleet to be running. It is not an official ArduPilot project.
 
 ## Running it
-**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050. The first start also takes about 10 s to draw the map icons. Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
+**On Windows, double-click `FleetView.bat`.** The first time, it fetches ArduFleet and makes its own Python environment in `.venv`, which needs the internet. Then it opens the map at http://127.0.0.1:8050 in your browser (`python fleetview.py` does the same, and prints the address). The first start also takes about 10 s to draw the map icons. Edit the `CONN`, `TILES`, `FORGET` and `STATUS` lines at the top of the bat to change where the stream comes from and which maps to use.
 
 **From any terminal**, with Python 3.10 or newer (tested on 3.14):
 
@@ -50,12 +50,37 @@ The [ardupilot-multi-sim](https://github.com/aerospace-systems-lab/ardupilot-mul
 | `FLEETVIEW_FORGET` | empty (keep) | Seconds of silence before a vehicle is dropped from the board. Empty keeps it, tagged dormant. A vehicle that was armed when last heard is never dropped. |
 | `FLEETVIEW_STATUS` | `10` | Seconds between status tables in the console window. `0` turns them off. |
 | `FLEETVIEW_EVENTS` | empty (new file) | The roster's events file. Empty writes a new `logs/<date>_<time>_roster_events.txt` each run, `off` writes none, and anything else is the file to add to. |
+| `FLEETVIEW_BROWSER` | on | FleetView prints the page's address and opens it in the default browser once it's ready. `off` only prints it. |
+| `FLEETVIEW_META` | `fleet_meta.json` (next to fleetview.py) | The file of vehicle names, groups, colours, expected types and hidden IDs (see [Fleet details](#fleet-details-optional)). There's no need for one. |
 | `FLEETVIEW_ARDUFLEET` | `external/ardufleet` | The ArduFleet folder to take the roster from, for trying a newer ArduFleet. |
 
 FleetView uses MAVLink system ID 253. ArduFleet uses 254, so both can share one router.
 
 ## Who's on the board
-FleetView keeps its own copy of [ArduFleet's roster](https://github.com/aerospace-systems-lab/ardufleet#using-the-roster-in-your-own-program), on its own connection, so with both running you have two independent views of the fleet. A vehicle appears on the board with its first message of any kind, marked `?` until its heartbeat says what it is; its position, battery and mode fill in as they arrive (shown as `-` until then). After 10 s of silence it's marked dormant and its row turns red, and it stays at its last position on the map unless `FLEETVIEW_FORGET` is set. Ground stations and routers aren't shown on the board, but they're listed in the console's status table. Commands and map targets only go to vehicles heard in the last 10 s.
+FleetView keeps its own copy of [ArduFleet's roster](https://github.com/aerospace-systems-lab/ardufleet#using-the-roster-in-your-own-program), on its own connection, so with both running you have two independent views of the fleet. A vehicle appears on the board with its first message of any kind, marked `?` until its heartbeat says what it is; its position, battery and mode fill in as they arrive (shown as `-` until then). Its row turns amber after 3.5 s of silence and red after 9.5 s. At 10 s it's marked dormant: its row goes grey and moves to the bottom of the board, and its pin stays, faded, at its last position on the map, unless `FLEETVIEW_FORGET` is set. Everything heard is on the board, ground stations too (ArduFleet's 254, Mission Planner's 255); hide those in [`fleet_meta.json`](#fleet-details-optional). Commands and map targets only go to vehicles heard in the last 10 s.
+
+### Fleet details (optional)
+A small JSON file, `fleet_meta.json` next to fleetview.py, can name vehicles, put them in groups, give them colours, say what type each should be, and hide IDs. Copy [`fleet_meta.example.json`](fleet_meta.example.json) to start; every part is optional, and your own `fleet_meta.json` is git-ignored.
+
+```json
+{
+  "groups":   {"Survey": {"colour": "#2e7dd7"}, "Relay": {"colour": "orange"}},
+  "vehicles": {"1":     {"name": "Hex A", "group": "Survey", "type": "copter"},
+               "2":     {"name": "Hex B", "group": "Survey", "colour": "#7b3fbf"},
+               "10-19": {"group": "Relay"}},
+  "hide":     [254, 255]
+}
+```
+
+* **vehicles**: by system ID, or a range such as `"10-19"`. An entry for one ID adds to, and wins over, a range covering it. Each can have `name`, `group`, `colour`, `notes` and `type` (copter, plane, vtol, rover, boat, sub, gcs or other).
+* **groups**: the board lists the groups in this order, then vehicles in no group, then the dormant, then the hidden (while shown), with a thicker line between each.
+* **colour**: each vehicle has a colour, shown as a tab down the left of its row and as its pin and heading arrow on the map. It's the vehicle's own colour, else its group's, else one from a fixed set of ten by system ID (1 to 10 all differ). With no file, every vehicle gets the colour by ID. Any CSS colour name or `#rrggbb` works.
+* **name**: shown on the row's second line and in the map pin's tooltip.
+* **notes**: any text, such as the pilot, radio or payload. It shows only while the mouse is over the `SYSID` line of the vehicle's row, so it doesn't pop up as the mouse crosses the board.
+* **type**: if the vehicle says it is something else, its row gets a red edge and a `!`, and the tooltip says what's wrong. A quadplane that calls itself a plane, and a boat that calls itself a rover, count as the same, as in ArduFleet.
+* **hide**: IDs, or ranges, kept off the board and the map, and out of the ALL buttons. **Show hidden**, by the FlightBoard title, shows them at the bottom of the board, dashed, and on the map, until pressed again.
+
+FleetView reads the file again whenever it changes, so it can be edited while FleetView runs. The console says what it found, and names any line it couldn't use; a file it can't read at all leaves the last good version in place. Keys starting with `_` are ignored, for notes. `FLEETVIEW_META` names another file.
 
 Each run also leaves a small text file in `logs/`, `<date>_<time>_roster_events.txt`: one line for each vehicle joining, being identified, going dormant, waking or being forgotten, and for the connection going up or down. It's usually a few hundred bytes to a few KB, isn't a telemetry log, and can be ignored or deleted; it's there in case something odd needs explaining. ArduFleet writes the same file, in the same format, in its own log folder, so the two views can be compared line by line.
 
@@ -67,7 +92,7 @@ The map is drawn in layers. At the bottom is the online map from OpenStreetMap; 
 Online maps come from OpenStreetMap. Keep the page open only while you need it, and follow their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
 
 ## The side bar
-The side bar on the left lists every vehicle. Press the arrow at its top to expand it with every column, including the command buttons, at the width they need. Collapsed, it shows what fits the screen: on anything 10 % or more wider than HD (2112 px, so QHD and 4K screens), everything but the commands; on an HD screen held landscape, the name and the Armed, Airborne and RTL lights; held portrait, or on a phone or tablet held upright, just the name and mode. On a phone, the expanded rows wrap onto two lines.
+The side bar on the left, the FlightBoard, lists every vehicle, each with its type's symbol (from `assets/ardupilot_vehicle_icons`). Press the arrows at its top to expand it with every column, including the command buttons, at the width they need. Collapsed, it shows what fits the screen: on anything 10 % or more wider than HD (2112 px, so QHD and 4K screens), everything but the commands; on an HD screen held landscape, the name and the Armed, Airborne and RTL lights; held portrait, or on a phone or tablet held upright, just the name and mode. On a phone, the expanded rows wrap onto two lines.
 
 ## Commands
 Each vehicle's row has **Arm**, **Takeoff**, **Goto**, **Hold**, **Land** and **RTL**. The buttons along the top send arm, takeoff, hold, land or RTL to every vehicle heard in the last 10 s, and all but HOLD ALL ask first. Goto is one vehicle at a time. Double-click the map to pick the point, or type it into **GOTO lat** and **GOTO lon** in the panel at the top right (the cross moves when you press Enter or click away). Set **GOTO alt** (metres above home), then press that vehicle's Goto. Its target shows on the map while it's in GUIDED.
