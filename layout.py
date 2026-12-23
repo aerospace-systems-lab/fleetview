@@ -85,16 +85,27 @@ def page():
     """The whole page. Rows on the board and markers on the map are filled in by the callbacks."""
     return html.Div([
         # -----------------------------
-        # Title
+        # Title, and the lab's logo on the right of the same line
         # -----------------------------
-        html.H1(
-            "FleetView",
-            style={
-                'fontFamily': "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif",
-                'fontWeight': '600',
-                'margin': '10px 0 10px 0'
-            }
-        ),
+        html.Div([
+            html.H1(
+                "FleetView",
+                style={
+                    'fontFamily': "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif",
+                    'fontWeight': '600',
+                    'margin': '10px 0 10px 0'
+                }
+            ),
+            html.Div([
+                html.Img(src='/assets/asl_logo.png', alt='Aerospace Systems Laboratory',
+                         title='FleetView: Kieran Wood, Aerospace Systems Lab\nkieran.wood@manchester.ac.uk',
+                         style={'height': '40px', 'display': 'block'}),
+                html.Div('The University of Manchester',
+                         style={'fontSize': '11px', 'color': '#444', 'marginTop': '2px', 'whiteSpace': 'nowrap'}),
+            ], style={'display': 'flex', 'flexDirection': 'column', 'alignItems': 'flex-end', 'margin': '6px 0',
+                      'marginLeft': 'auto'}),
+        ], style={'display': 'flex', 'justifyContent': 'space-between', 'alignItems': 'center', 'flexWrap': 'wrap',
+                  'columnGap': '16px'}),
 
         # -----------------------------
         # Full-width button-output display
