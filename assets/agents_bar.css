@@ -90,6 +90,17 @@
 .light[data-on="off"] {
     background: #F44336;
 }
+/* RTL: blank until it's returning, then green with a red ring so it stands out */
+.light-q[data-on="off"] {
+    background: #fff;
+}
+.light-q[data-on="on"] {
+    border: 3px solid #E53935;
+    width: 9px;
+    height: 9px;
+    margin: -1px;
+    box-shadow: 0 0 4px 1px rgba(229, 57, 53, 0.7);
+}
 .light-label {
     font-size: 13px;
     margin-left: 5px;

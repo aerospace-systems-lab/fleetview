@@ -135,7 +135,7 @@ def build_row(shape, v):
                 html.Div(v['m'], id=r + 'm', className='line'),
             ], className='agent-col col-name'),
             html.Div([
-                *[html.Div([html.Span(id=r + key, className='light', title=label, **{'data-on': v[key]}),
+                *[html.Div([html.Span(id=r + key, className='light light-' + key, title=label, **{'data-on': v[key]}),
                             html.Span(label, title=label, className='light-label')], className='status-line')
                   for key, label in LIGHTS],
                 html.Div(v['c'][0], id=r + 'c', title=v['c'][2], className='cmd-box' + ('' if v['c'][1] else ' bad')),
